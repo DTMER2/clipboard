@@ -1,0 +1,431 @@
+import AppKit
+import Carbon.HIToolbox
+import ClipboardCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @ObservedObject var settings: AppSettings
+    let onClearHistory: () -> Void
+
+    @State private var newExcludedBundleID = ""
+    @State private var hotkeyMonitor: Any?
+    @State private var excludedAppsMessage: String?
+    @State private var recordingTarget: RecordingTarget?
+    @State private var showClearHistoryConfirmation = false
+
+    private enum RecordingTarget: Equatable {
+        case globalHotkey
+        case lookupHotkey
+        case panelMoveUp
+        case panelMoveDown
+        case panelConfirmCopy
+    }
+
+    var body: some View {
+        Form {
+            Section("Shortcuts") {
+                Text("Press Record and type a shortcut like Cmd+Shift+V.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Clipboard Panel")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Text(shortcutDescription(settings.hotkeyConfiguration, emptyText: "Not set"))
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+
+                    Button(recordButtonTitle(for: .globalHotkey)) {
+                        toggleRecording(.globalHotkey)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button("Use Cmd+Shift+V") {
+                        settings.hotkeyConfiguration = HotkeyConfiguration(
+                            keyCode: 9,
+                            carbonModifiers: UInt32(cmdKey | shiftKey)
+                        )
+                        stopRecordingInput()
+                    }
+
+                    Button("Clear") {
+                        settings.hotkeyConfiguration = nil
+                        stopRecordingInput()
+                    }
+                }
+
+                Divider()
+
+                Text("Selection Lookup")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Shows a Google meaning popup for the selected text. Accessibility permission is required.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Text(shortcutDescription(settings.lookupHotkeyConfiguration, emptyText: "Not set"))
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+
+                    Button(recordButtonTitle(for: .lookupHotkey)) {
+                        toggleRecording(.lookupHotkey)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button("Use Ctrl+Opt+G") {
+                        settings.lookupHotkeyConfiguration = AppSettings.defaultLookupHotkeyConfiguration
+                        stopRecordingInput()
+                    }
+
+                    Button("Clear") {
+                        settings.lookupHotkeyConfiguration = nil
+                        stopRecordingInput()
+                    }
+                }
+
+                Divider()
+
+                Text("Quick Panel Keys")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                keyBindingRow(
+                    title: "Move Up",
+                    value: quickPanelShortcutDescription(settings.quickPanelKeyBindings.moveUp),
+                    target: .panelMoveUp
+                )
+                keyBindingRow(
+                    title: "Move Down",
+                    value: quickPanelShortcutDescription(settings.quickPanelKeyBindings.moveDown),
+                    target: .panelMoveDown
+                )
+                keyBindingRow(
+                    title: "Copy Selected",
+                    value: quickPanelShortcutDescription(settings.quickPanelKeyBindings.confirmCopy),
+                    target: .panelConfirmCopy
+                )
+
+                HStack(spacing: 8) {
+                    Button("Reset to Arrows + Enter") {
+                        settings.quickPanelKeyBindings = QuickPanelKeyBindings()
+                        stopRecordingInput()
+                    }
+                }
+            }
+
+            Section("Capture") {
+                Picker("Polling", selection: $settings.pollIntervalMs) {
+                    Text("300ms").tag(300)
+                    Text("500ms").tag(500)
+                    Text("1000ms").tag(1000)
+                }
+                .pickerStyle(.segmented)
+
+                Text("Polling means how often this app checks clipboard changes. Faster polling detects copies sooner but uses a bit more CPU.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Divider()
+
+                Toggle("Preserve original text formatting when pasting", isOn: $settings.preserveTextFormatting)
+                Text("Off (default): pastes plain text only. On: re-copies saved text with original formatting when available.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Clipboard capture is local-only and stores up to 100 unpinned items.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Excluded Apps") {
+                HStack {
+                    Button("Choose from Applications...") {
+                        chooseExcludedApp()
+                    }
+                    Spacer()
+                }
+
+                HStack {
+                    TextField("bundle id (e.g. com.apple.Terminal)", text: $newExcludedBundleID)
+                    Button("Add") {
+                        let id = newExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !id.isEmpty else { return }
+                        settings.setExcluded(bundleID: id, enabled: true)
+                        excludedAppsMessage = "Added \(id)"
+                        newExcludedBundleID = ""
+                    }
+                }
+
+                if let excludedAppsMessage {
+                    Text(excludedAppsMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if settings.excludedBundleIDs.isEmpty {
+                    Text("No excluded apps configured.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(settings.excludedBundleIDs, id: \.self) { bundleID in
+                        HStack {
+                            Text(bundleID)
+                            Spacer()
+                            Button("Remove") {
+                                settings.setExcluded(bundleID: bundleID, enabled: false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("Maintenance") {
+                Button(role: .destructive) {
+                    showClearHistoryConfirmation = true
+                } label: {
+                    Text("Clear All Clipboard History")
+                }
+
+                Text("Deletes all saved clipboard items including pinned items.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 580, height: 600)
+        .padding(14)
+        .alert("Clear all clipboard history?", isPresented: $showClearHistoryConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear", role: .destructive) {
+                onClearHistory()
+            }
+        } message: {
+            Text("This cannot be undone.")
+        }
+        .onDisappear {
+            stopRecordingInput()
+        }
+    }
+
+    @ViewBuilder
+    private func keyBindingRow(title: String, value: String, target: RecordingTarget) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .frame(width: 110, alignment: .leading)
+            Text(value)
+                .font(.system(.body, design: .monospaced))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+            Button(recordButtonTitle(for: target)) {
+                toggleRecording(target)
+            }
+        }
+    }
+
+    private func toggleRecording(_ target: RecordingTarget) {
+        if recordingTarget == target {
+            stopRecordingInput()
+        } else {
+            startRecordingInput(target: target)
+        }
+    }
+
+    private func startRecordingInput(target: RecordingTarget) {
+        stopRecordingInput()
+        recordingTarget = target
+
+        hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let recordingTarget else {
+                return event
+            }
+
+            if event.keyCode == UInt16(kVK_Escape) {
+                stopRecordingInput()
+                return nil
+            }
+
+            let keyCode = UInt32(event.keyCode)
+            let modifiers = carbonModifiers(from: event.modifierFlags)
+
+            switch recordingTarget {
+            case .globalHotkey:
+                guard modifiers != 0 else {
+                    return nil
+                }
+                settings.hotkeyConfiguration = HotkeyConfiguration(
+                    keyCode: keyCode,
+                    carbonModifiers: modifiers
+                )
+            case .lookupHotkey:
+                guard modifiers != 0 else {
+                    return nil
+                }
+                settings.lookupHotkeyConfiguration = HotkeyConfiguration(
+                    keyCode: keyCode,
+                    carbonModifiers: modifiers
+                )
+            case .panelMoveUp:
+                var next = settings.quickPanelKeyBindings
+                next.moveUp = QuickPanelKeyConfiguration(keyCode: keyCode, carbonModifiers: modifiers)
+                settings.quickPanelKeyBindings = next
+            case .panelMoveDown:
+                var next = settings.quickPanelKeyBindings
+                next.moveDown = QuickPanelKeyConfiguration(keyCode: keyCode, carbonModifiers: modifiers)
+                settings.quickPanelKeyBindings = next
+            case .panelConfirmCopy:
+                var next = settings.quickPanelKeyBindings
+                next.confirmCopy = QuickPanelKeyConfiguration(keyCode: keyCode, carbonModifiers: modifiers)
+                settings.quickPanelKeyBindings = next
+            }
+
+            stopRecordingInput()
+            return nil
+        }
+    }
+
+    private func stopRecordingInput() {
+        recordingTarget = nil
+        if let hotkeyMonitor {
+            NSEvent.removeMonitor(hotkeyMonitor)
+            self.hotkeyMonitor = nil
+        }
+    }
+
+    private func recordButtonTitle(for target: RecordingTarget) -> String {
+        recordingTarget == target ? "Press keys..." : "Record"
+    }
+
+    private func chooseExcludedApp() {
+        let panel = NSOpenPanel()
+        panel.title = "Select App to Exclude"
+        panel.prompt = "Add Exclusion"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+
+        guard panel.runModal() == .OK, let appURL = panel.url else {
+            return
+        }
+
+        guard let bundle = Bundle(url: appURL), let bundleID = bundle.bundleIdentifier else {
+            excludedAppsMessage = "Bundle ID was not found for selected app."
+            return
+        }
+
+        settings.setExcluded(bundleID: bundleID, enabled: true)
+        excludedAppsMessage = "Added \(bundleID)"
+    }
+
+    private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        var value: UInt32 = 0
+        if flags.contains(.command) { value |= UInt32(cmdKey) }
+        if flags.contains(.option) { value |= UInt32(optionKey) }
+        if flags.contains(.control) { value |= UInt32(controlKey) }
+        if flags.contains(.shift) { value |= UInt32(shiftKey) }
+        return value
+    }
+
+    private func quickPanelShortcutDescription(_ config: QuickPanelKeyConfiguration) -> String {
+        shortcutDescription(
+            HotkeyConfiguration(
+                keyCode: config.keyCode,
+                carbonModifiers: config.carbonModifiers
+            ),
+            emptyText: "Not set"
+        )
+    }
+
+    private func shortcutDescription(_ hotkey: HotkeyConfiguration?, emptyText: String) -> String {
+        guard let hotkey else {
+            return emptyText
+        }
+
+        var components: [String] = []
+        if hotkey.carbonModifiers & UInt32(cmdKey) != 0 { components.append("Cmd") }
+        if hotkey.carbonModifiers & UInt32(optionKey) != 0 { components.append("Opt") }
+        if hotkey.carbonModifiers & UInt32(controlKey) != 0 { components.append("Ctrl") }
+        if hotkey.carbonModifiers & UInt32(shiftKey) != 0 { components.append("Shift") }
+        components.append(keyName(for: hotkey.keyCode))
+
+        return components.joined(separator: "+")
+    }
+
+    private func keyName(for keyCode: UInt32) -> String {
+        switch keyCode {
+        case 0: return "A"
+        case 1: return "S"
+        case 2: return "D"
+        case 3: return "F"
+        case 4: return "H"
+        case 5: return "G"
+        case 6: return "Z"
+        case 7: return "X"
+        case 8: return "C"
+        case 9: return "V"
+        case 11: return "B"
+        case 12: return "Q"
+        case 13: return "W"
+        case 14: return "E"
+        case 15: return "R"
+        case 16: return "Y"
+        case 17: return "T"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 22: return "6"
+        case 23: return "5"
+        case 24: return "="
+        case 25: return "9"
+        case 26: return "7"
+        case 27: return "-"
+        case 28: return "8"
+        case 29: return "0"
+        case 30: return "]"
+        case 31: return "O"
+        case 32: return "U"
+        case 33: return "["
+        case 34: return "I"
+        case 35: return "P"
+        case 36: return "Return"
+        case 37: return "L"
+        case 38: return "J"
+        case 39: return "'"
+        case 40: return "K"
+        case 41: return ";"
+        case 42: return "\\"
+        case 43: return ","
+        case 44: return "/"
+        case 45: return "N"
+        case 46: return "M"
+        case 47: return "."
+        case 48: return "Tab"
+        case 49: return "Space"
+        case 50: return "`"
+        case 51: return "Delete"
+        case 53: return "Esc"
+        case 123: return "Left"
+        case 124: return "Right"
+        case 125: return "Down"
+        case 126: return "Up"
+        default:
+            return "KeyCode(\(keyCode))"
+        }
+    }
+}

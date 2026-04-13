@@ -1,0 +1,100 @@
+import Carbon.HIToolbox
+import ClipboardCore
+import Foundation
+
+final class GlobalShortcutManager {
+    var onTrigger: (() -> Void)?
+
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+    private var hotKeyID = EventHotKeyID()
+
+    init(identifier: UInt32) {
+        hotKeyID.signature = OSType(UInt32(truncatingIfNeeded: 0x4D434250)) // MCBP
+        hotKeyID.id = identifier
+        installEventHandlerIfNeeded()
+    }
+
+    deinit {
+        unregister()
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+        }
+    }
+
+    func register(configuration: HotkeyConfiguration?) throws {
+        unregister()
+
+        guard let configuration else {
+            return
+        }
+
+        let status = RegisterEventHotKey(
+            configuration.keyCode,
+            configuration.carbonModifiers,
+            hotKeyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+
+        guard status == noErr else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+    }
+
+    func unregister() {
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+            self.hotKeyRef = nil
+        }
+    }
+
+    private func installEventHandlerIfNeeded() {
+        guard eventHandlerRef == nil else { return }
+
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+
+        let callback: EventHandlerUPP = { _, event, userData in
+            guard let userData, let event else {
+                return OSStatus(eventNotHandledErr)
+            }
+
+            let manager = Unmanaged<GlobalShortcutManager>.fromOpaque(userData).takeUnretainedValue()
+            var pressedID = EventHotKeyID()
+            let status = GetEventParameter(
+                event,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &pressedID
+            )
+
+            guard status == noErr else {
+                return status
+            }
+
+            if pressedID.signature == manager.hotKeyID.signature, pressedID.id == manager.hotKeyID.id {
+                manager.onTrigger?()
+                return noErr
+            }
+
+            return OSStatus(eventNotHandledErr)
+        }
+
+        let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            callback,
+            1,
+            &eventType,
+            userData,
+            &eventHandlerRef
+        )
+    }
+}

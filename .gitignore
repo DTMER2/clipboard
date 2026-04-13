@@ -1,0 +1,23 @@
+.DS_Store
+
+# Xcode user data
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+xcuserdata/
+MacClipboard.xcodeproj/xcuserdata/
+MacClipboard.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Build artifacts
+.build/
+.deriveddata/
+.deriveddata-release/
+DerivedData/
+build/
+
+# SwiftPM local state
+.swiftpm/
+
+# Local editor settings
+.vscode/
+.cache/

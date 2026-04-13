@@ -1,0 +1,83 @@
+import ClipboardCore
+import Foundation
+
+@MainActor
+final class QuickPanelViewModel: ObservableObject {
+    @Published var searchText = ""
+    @Published private(set) var items: [ClipboardItem] = []
+    @Published var selectedItemID: UUID?
+    @Published var copiedItemID: UUID?
+    @Published var errorMessage: String?
+
+    var onDismissRequested: (() -> Void)?
+
+    private let repository: ClipboardRepositoryProtocol
+    private let copyService: CopyServiceProtocol
+
+    init(repository: ClipboardRepositoryProtocol, copyService: CopyServiceProtocol) {
+        self.repository = repository
+        self.copyService = copyService
+    }
+
+    var filteredItems: [ClipboardItem] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return items
+        }
+        return items.filter { $0.previewText.localizedCaseInsensitiveContains(query) }
+    }
+
+    func reload() {
+        do {
+            searchText = ""
+            items = try repository.recent(limit: 100)
+            selectedItemID = items.first?.id
+            copiedItemID = nil
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func moveSelection(offset: Int) {
+        let list = filteredItems
+        guard !list.isEmpty else { return }
+
+        let currentIndex = list.firstIndex { $0.id == selectedItemID } ?? 0
+        let nextIndex = max(0, min(list.count - 1, currentIndex + offset))
+        selectedItemID = list[nextIndex].id
+    }
+
+    func confirmSelection() {
+        guard let selectedItem = filteredItems.first(where: { $0.id == selectedItemID }) else {
+            return
+        }
+        copy(item: selectedItem)
+    }
+
+    func copy(item: ClipboardItem) {
+        copy(itemID: item.id)
+    }
+
+    private func copy(itemID: UUID) {
+        errorMessage = nil
+        copiedItemID = itemID
+
+        Task {
+            do {
+                try await copyService.copyItem(id: itemID)
+            } catch {
+                copiedItemID = nil
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func dismissAfterCopyBegan() {
+        onDismissRequested?()
+    }
+
+    func dismiss() {
+        onDismissRequested?()
+    }
+}
