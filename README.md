@@ -34,6 +34,7 @@ macOS 14 以降向けのクリップボード履歴アプリのスキャフォ�
   - モデルフォルダを security-scoped bookmark で保存
   - 設定画面でユーザーが指定したモデルフォルダは、暗黙検出される共通 localhost エンドポイントより優先して on-demand 起動に使う
   - 配布ビルドでは `LocalLLMRuntime` に同梱した `mlx-lm` runtime を使って、ユーザーはモデルフォルダを選ぶだけで翻訳できる
+  - 設定画面から既定モデル `mlx-community/translategemma-12b-it-4bit` を指定ディレクトリへダウンロード可能
   - App Store スクリーンショット用のデモパス: `/Users/demo/Models/translategemma-12b-it-4bit`
 - Widget:
   - 共有スナップショット上位 5 件を読み取り
@@ -88,7 +89,7 @@ scripts/build-local-llm-runtime
 ## App Store 配布メモ
 
 - App のカテゴリは `public.app-category.productivity`。
-- Release entitlements は sandbox / app group / user-selected read-only / app-scope bookmarks / local networking のみを使い、個人環境の absolute-path temporary exception は含めない。
+- Release entitlements は sandbox / app group / user-selected read-write / app-scope bookmarks / local networking のみを使い、個人環境の absolute-path temporary exception は含めない。
 - Local LLM の既定モデルパスはデモ用表示にしている。実利用では設定画面の `Choose...` からユーザーがモデルフォルダを選択する。手入力した path も保存されるが、sandbox 配布では security-scoped bookmark を作るために `Choose...` を使う。
 - Local LLM の自動起動 supervisor は、App Bundle 内の `local-llm-supervisor` と `LocalLLMRuntime` を使う。開発時だけ `MACCLIPBOARD_LLM_SUPERVISOR` / `MACCLIPBOARD_LLM_PYTHON` で上書き可能。
 - App Store Connect に出す前に Bundle ID / App Group / Team ID / Copyright / Privacy Nutrition Label を実値に更新する。

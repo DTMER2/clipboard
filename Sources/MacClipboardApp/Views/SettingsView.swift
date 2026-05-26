@@ -14,6 +14,12 @@ struct SettingsView: View {
     @State private var excludedAppsMessage: String?
     @State private var recordingTarget: RecordingTarget?
     @State private var showClearHistoryConfirmation = false
+    @State private var isDownloadingDefaultModel = false
+    @State private var modelDownloadMessage: String?
+
+    private static let defaultModelRepository = "mlx-community/translategemma-12b-it-4bit"
+    private static let defaultModelFolderName = "translategemma-12b-it-4bit"
+    private static let defaultModelPageURL = URL(string: "https://huggingface.co/mlx-community/translategemma-12b-it-4bit")!
 
     private enum RecordingTarget: Equatable {
         case globalHotkey
@@ -167,9 +173,29 @@ struct SettingsView: View {
                             chooseLocalLLMModelFolder()
                         }
 
+                        Button(isDownloadingDefaultModel ? "Downloading..." : "Download Default Model...") {
+                            downloadDefaultLocalLLMModel()
+                        }
+                        .disabled(isDownloadingDefaultModel)
+
                         Button("Demo") {
                             settings.localLLMModelPath = AppSettings.defaultLocalLLMModelPath
                             settings.localLLMModelBookmarkData = nil
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Link("Model page", destination: Self.defaultModelPageURL)
+
+                        if isDownloadingDefaultModel {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+
+                        if let modelDownloadMessage {
+                            Text(modelDownloadMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
 
@@ -466,6 +492,161 @@ struct SettingsView: View {
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         )
+    }
+
+    private func downloadDefaultLocalLLMModel() {
+        guard !isDownloadingDefaultModel else { return }
+
+        let panel = NSOpenPanel()
+        panel.title = "Select Download Folder"
+        panel.message = "A \(Self.defaultModelFolderName) folder will be created here."
+        panel.prompt = "Download"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: settings.localLLMModelPath).deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let parentURL = panel.url else {
+            return
+        }
+
+        let modelURL = parentURL.appendingPathComponent(Self.defaultModelFolderName, isDirectory: true)
+        isDownloadingDefaultModel = true
+        modelDownloadMessage = "Downloading \(Self.defaultModelRepository)..."
+
+        Task {
+            let didStartAccessing = parentURL.startAccessingSecurityScopedResource()
+            defer {
+                if didStartAccessing {
+                    parentURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            do {
+                try FileManager.default.createDirectory(at: modelURL, withIntermediateDirectories: true)
+                try await runDefaultModelDownload(to: modelURL)
+                let bookmarkData = try? modelURL.bookmarkData(
+                    options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+
+                await MainActor.run {
+                    settings.localLLMModelPath = modelURL.path
+                    settings.localLLMModelBookmarkData = bookmarkData
+                    modelDownloadMessage = "Downloaded to \(modelURL.path)"
+                    isDownloadingDefaultModel = false
+                }
+            } catch {
+                await MainActor.run {
+                    modelDownloadMessage = error.localizedDescription
+                    isDownloadingDefaultModel = false
+                }
+            }
+        }
+    }
+
+    private func runDefaultModelDownload(to modelURL: URL) async throws {
+        let pythonPath = try modelDownloadPythonPath()
+        let script = """
+        import sys
+        from huggingface_hub import snapshot_download
+
+        snapshot_download(
+            repo_id=sys.argv[1],
+            local_dir=sys.argv[2],
+            local_dir_use_symlinks=False,
+        )
+        """
+
+        try await runProcess(
+            executableURL: URL(fileURLWithPath: pythonPath),
+            arguments: [
+                "-c",
+                script,
+                Self.defaultModelRepository,
+                modelURL.path
+            ]
+        )
+    }
+
+    private func runProcess(executableURL: URL, arguments: [String]) async throws {
+        try await Task.detached(priority: .utility) {
+            let process = Process()
+            process.executableURL = executableURL
+            process.arguments = arguments
+
+            var environment = ProcessInfo.processInfo.environment
+            let binPath = executableURL.deletingLastPathComponent().path
+            environment["PATH"] = "\(binPath):\(environment["PATH"] ?? "")"
+            environment["PYTHONNOUSERSITE"] = "1"
+            environment["PYTHONUNBUFFERED"] = "1"
+            environment["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+            if let cacheURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                let hubCacheURL = cacheURL
+                    .appendingPathComponent("MacClipboard", isDirectory: true)
+                    .appendingPathComponent("HuggingFaceCache", isDirectory: true)
+                try? FileManager.default.createDirectory(at: hubCacheURL, withIntermediateDirectories: true)
+                environment["HF_HOME"] = hubCacheURL.path
+            }
+            process.environment = environment
+
+            let outputPipe = Pipe()
+            let errorPipe = Pipe()
+            process.standardOutput = outputPipe
+            process.standardError = errorPipe
+
+            try process.run()
+            process.waitUntilExit()
+
+            let output = outputPipe.fileHandleForReading.readDataToEndOfFile()
+            let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+            guard process.terminationStatus == 0 else {
+                let message = String(data: errorData + output, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ModelDownloadError.failed(message?.isEmpty == false ? message! : "Downloader exited with status \(process.terminationStatus).")
+            }
+        }.value
+    }
+
+    private func modelDownloadPythonPath() throws -> String {
+        if let configured = ProcessInfo.processInfo.environment["MACCLIPBOARD_LLM_PYTHON"],
+           FileManager.default.isExecutableFile(atPath: configured) {
+            return configured
+        }
+
+        let candidates = [
+            Bundle.main.privateFrameworksURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3"),
+            Bundle.main.resourceURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3")
+        ].compactMap { $0 }
+
+        if let candidate = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
+            return candidate.path
+        }
+
+        throw ModelDownloadError.failed("Bundled LocalLLMRuntime was not found. Run scripts/build-local-llm-runtime before building the distribution app.")
+    }
+
+    private enum ModelDownloadError: LocalizedError {
+        case failed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .failed(let message):
+                return message
+            }
+        }
     }
 
     private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
