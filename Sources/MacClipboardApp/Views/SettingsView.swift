@@ -154,7 +154,13 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 10) {
-                        TextField("Model folder path", text: $settings.localLLMModelPath)
+                        TextField("Model folder path", text: Binding(
+                            get: { settings.localLLMModelPath },
+                            set: { newValue in
+                                settings.localLLMModelPath = newValue
+                                settings.localLLMModelBookmarkData = nil
+                            }
+                        ))
                             .textFieldStyle(.roundedBorder)
 
                         Button("Choose...") {

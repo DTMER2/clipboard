@@ -32,6 +32,7 @@ macOS 14 以降向けのクリップボード履歴アプリのスキャフォ�
   - 選択テキストをローカル LLM で翻訳するショートカット（既定 `Ctrl+Opt+G`）
   - OpenAI 互換のローカルエンドポイントを自動検出
   - モデルフォルダを security-scoped bookmark で保存
+  - 設定画面でユーザーが指定したモデルフォルダは、暗黙検出される共通 localhost エンドポイントより優先して on-demand 起動に使う
   - App Store スクリーンショット用のデモパス: `/Users/demo/Models/translategemma-12b-it-4bit`
 - Widget:
   - 共有スナップショット上位 5 件を読み取り
@@ -73,7 +74,7 @@ xcodebuild -project MacClipboard.xcodeproj -scheme MacClipboard -configuration D
 
 - App のカテゴリは `public.app-category.productivity`。
 - Release entitlements は sandbox / app group / user-selected read-only / app-scope bookmarks / local networking のみを使い、個人環境の absolute-path temporary exception は含めない。
-- Local LLM の既定モデルパスはデモ用表示にしている。実利用では設定画面の `Choose...` からユーザーがモデルフォルダを選択する。
+- Local LLM の既定モデルパスはデモ用表示にしている。実利用では設定画面の `Choose...` からユーザーがモデルフォルダを選択する。手入力した path も保存されるが、sandbox 配布では security-scoped bookmark を作るために `Choose...` を使う。
 - Local LLM の自動起動 supervisor は、App Bundle 内の `local-llm-supervisor` または `MACCLIPBOARD_LLM_SUPERVISOR` 環境変数で指定されたスクリプトを使う。配布版で自動起動を有効にする場合は、必要なスクリプトとランタイムの同梱方法を別途確定する。
 - App Store Connect に出す前に Bundle ID / App Group / Team ID / Copyright / Privacy Nutrition Label を実値に更新する。
 

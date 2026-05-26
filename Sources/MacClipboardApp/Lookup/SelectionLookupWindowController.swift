@@ -318,6 +318,7 @@ private struct LocalLLMConfiguration {
     let modelBookmarkData: Data?
     let autoStartEnabled: Bool
     let idleTimeoutSeconds: Int
+    let shouldPreferModelPath: Bool
 
     @MainActor
     init(settings: AppSettings) {
@@ -326,6 +327,11 @@ private struct LocalLLMConfiguration {
         modelBookmarkData = settings.localLLMModelBookmarkData
         autoStartEnabled = settings.localLLMAutoStartEnabled
         idleTimeoutSeconds = settings.localLLMIdleTimeoutSeconds
+        shouldPreferModelPath = modelBookmarkData != nil
+            || (
+                !modelPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && modelPath != AppSettings.defaultLocalLLMModelPath
+            )
     }
 }
 
@@ -709,12 +715,15 @@ private final class LocalLLMRuntimeManager {
             urls.append(configured)
         }
 
-        urls.append(contentsOf: [
-            managedBaseURL(),
-            URL(string: "http://127.0.0.1:1234/v1")!,
-            URL(string: "http://127.0.0.1:8080/v1")!,
-            URL(string: "http://127.0.0.1:11434/v1")!
-        ])
+        urls.append(managedBaseURL())
+
+        if !configuration.shouldPreferModelPath {
+            urls.append(contentsOf: [
+                URL(string: "http://127.0.0.1:1234/v1")!,
+                URL(string: "http://127.0.0.1:8080/v1")!,
+                URL(string: "http://127.0.0.1:11434/v1")!
+            ])
+        }
 
         var seen = Set<String>()
         return urls.filter { url in
