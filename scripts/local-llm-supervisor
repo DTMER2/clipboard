@@ -303,7 +303,7 @@ def main() -> int:
 
     ensure_parser = subparsers.add_parser("ensure")
     ensure_parser.add_argument("--model", required=True)
-    ensure_parser.add_argument("--python", default="/Users/yamadatarou/mlx-lm-work/.venv/bin/python")
+    ensure_parser.add_argument("--python", default="/usr/bin/python3")
     ensure_parser.add_argument("--host", default="127.0.0.1")
     ensure_parser.add_argument("--port", type=int, default=11435)
     ensure_parser.add_argument("--startup-timeout", type=int, default=180)

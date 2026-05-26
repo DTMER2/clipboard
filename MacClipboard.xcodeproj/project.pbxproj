@@ -11,6 +11,7 @@
 		0959BA9CF85CA7E22652E6C4 /* ClipboardRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3C97340D907750B4A3A86A /* ClipboardRepository.swift */; };
 		1CC582D0EB8749B3980BBCF4 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CA0A997B77724538F2AA59E1 /* Cocoa.framework */; };
 		1F6AB42DD6D0485AA2AF7A11 /* XcodeSupport/App/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2E3C9787F57B4AE7B0D4E213 /* XcodeSupport/App/Assets.xcassets */; };
+		21C1D4B40F284A1B91B81B2A /* local-llm-supervisor in Resources */ = {isa = PBXBuildFile; fileRef = 6A2A34E9C8514F0B9AE2E4F7 /* local-llm-supervisor */; };
 		237CF92521AD23F7E22E5D57 /* FrontmostAppProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF9E0D990E4C92C494B5D8A3 /* FrontmostAppProvider.swift */; };
 		2586C5F78B85665E38D79BD9 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CA0A997B77724538F2AA59E1 /* Cocoa.framework */; };
 		27A2179AA312B46C5FD004E7 /* libClipboardCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C14B034E62C2F890348057C0 /* libClipboardCore.a */; };
@@ -141,6 +142,7 @@
 		59491DC9FAA450C13FF8DA0F /* GlobalShortcutManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GlobalShortcutManager.swift; path = Sources/MacClipboardApp/Shortcuts/GlobalShortcutManager.swift; sourceTree = "<group>"; };
 		5C3D73EF2F8C72CF007753E6 /* MacClipboardAppRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacClipboardAppRelease.entitlements; sourceTree = "<group>"; };
 		6678697A5A22A2418C2D4746 /* FileBackedBinaryStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FileBackedBinaryStore.swift; path = Sources/ClipboardCore/Services/FileBackedBinaryStore.swift; sourceTree = "<group>"; };
+		6A2A34E9C8514F0B9AE2E4F7 /* local-llm-supervisor */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.script.python; path = "scripts/local-llm-supervisor"; sourceTree = "<group>"; };
 		6BDD04D8B2093DED29196E1D /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Sources/MacClipboardApp/Views/SettingsView.swift; sourceTree = "<group>"; };
 		6EFE3116672A0F30B58213DF /* ClipboardCaptureService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClipboardCaptureService.swift; path = Sources/ClipboardCore/Services/ClipboardCaptureService.swift; sourceTree = "<group>"; };
 		7421C0BD9204294FD12F3786 /* ClipboardWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClipboardWidget.swift; path = Sources/ClipboardWidgetExtension/ClipboardWidget.swift; sourceTree = "<group>"; };
@@ -321,6 +323,7 @@
 		C93ACE3E72FD179F0111D26B /* scripts */ = {
 			isa = PBXGroup;
 			children = (
+				6A2A34E9C8514F0B9AE2E4F7 /* local-llm-supervisor */,
 			);
 			name = scripts;
 			sourceTree = "<group>";
@@ -496,6 +499,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1F6AB42DD6D0485AA2AF7A11 /* XcodeSupport/App/Assets.xcassets in Resources */,
+				21C1D4B40F284A1B91B81B2A /* local-llm-supervisor in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
