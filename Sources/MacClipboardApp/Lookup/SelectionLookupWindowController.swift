@@ -521,7 +521,7 @@ private final class LocalLLMRuntimeManager {
 
     private func supervisorExecutableURL() throws -> URL {
         let candidates = [
-            ProcessInfo.processInfo.environment["MACCLIPBOARD_LLM_SUPERVISOR"].map { URL(fileURLWithPath: $0) },
+            ProcessInfo.processInfo.environment["MACCLIPBOARD_LLM_SUPERVISOR"].map(URL.init(fileURLWithPath:)),
             Bundle.main.url(forResource: "local-llm-supervisor", withExtension: nil)
         ].compactMap { $0 }
 

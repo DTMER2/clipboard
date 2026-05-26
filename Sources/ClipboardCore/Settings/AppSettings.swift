@@ -75,11 +75,10 @@ public final class AppSettings: ObservableObject {
     )
 
     public static let defaultLocalLLMModelPath = "/Users/demo/Models/translategemma-12b-it-4bit"
-    private static let legacyLocalLLMModelFolderNames = [
-        "translategemma-12b-it-4bit",
-        "Qwen3-4B-Instruct-2507-4bit",
-        "Qwen3.6-35B-A3B-4bit"
-    ]
+    private static let legacyTranslateGemmaLocalLLMModelPath = "/Users/yamadatarou/local_model/translategemma-12b-it-4bit"
+    private static let legacyLocalLLMModelParentPath = "/Users/yamadatarou/local_model"
+    private static let legacyQwenLocalLLMModelPath = "/Users/yamadatarou/local_model/Qwen3-4B-Instruct-2507-4bit"
+    private static let legacyExternalLocalLLMModelPath = "/Volumes/SSD_1TB/Local_LLM/LLM/Qwen3.6-35B-A3B-4bit"
 
     @Published public var pollIntervalMs: Int {
         didSet { userDefaults.set(pollIntervalMs, forKey: Keys.pollIntervalMs) }
@@ -237,7 +236,12 @@ public final class AppSettings: ObservableObject {
 
         self.localLLMBaseURL = userDefaults.string(forKey: Keys.localLLMBaseURL) ?? ""
         let storedLocalLLMModelPath = userDefaults.string(forKey: Keys.localLLMModelPath)
-        self.localLLMModelPath = Self.shouldResetLocalLLMModelPath(storedLocalLLMModelPath)
+        self.localLLMModelPath = [
+            Self.legacyExternalLocalLLMModelPath,
+            Self.legacyQwenLocalLLMModelPath,
+            Self.legacyTranslateGemmaLocalLLMModelPath,
+            Self.legacyLocalLLMModelParentPath
+        ].contains(storedLocalLLMModelPath)
             ? Self.defaultLocalLLMModelPath
             : (storedLocalLLMModelPath ?? Self.defaultLocalLLMModelPath)
         self.localLLMModelBookmarkData = userDefaults.data(forKey: Keys.localLLMModelBookmarkData)
@@ -269,20 +273,6 @@ public final class AppSettings: ObservableObject {
 
     public func markWelcomeGuideSeen() {
         lastSeenWelcomeGuideVersion = Self.currentWelcomeGuideVersion
-    }
-
-    private static func shouldResetLocalLLMModelPath(_ path: String?) -> Bool {
-        guard let path, !path.isEmpty else {
-            return false
-        }
-
-        let url = URL(fileURLWithPath: path)
-        if url.lastPathComponent == "local_model" {
-            return true
-        }
-
-        return legacyLocalLLMModelFolderNames.contains(url.lastPathComponent)
-            && url.deletingLastPathComponent().lastPathComponent == "local_model"
     }
 
     public func setExcluded(bundleID: String, enabled: Bool) {

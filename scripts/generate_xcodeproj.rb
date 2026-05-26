@@ -23,7 +23,7 @@ project.root_object.attributes['LastSwiftUpdateCheck'] = '1600'
 sources_group = project.main_group.find_subpath('Sources', true)
 tests_group = project.main_group.find_subpath('Tests', true)
 support_group = project.main_group.find_subpath('XcodeSupport', true)
-scripts_group = project.main_group.find_subpath('scripts', true)
+project.main_group.find_subpath('scripts', true)
 
 reference_cache = {}
 
@@ -144,9 +144,6 @@ support_group.new_file('XcodeSupport/Widget/Info.plist')
 support_group.new_file('XcodeSupport/Widget/Widget.entitlements')
 support_group.new_file('XcodeSupport/XPC/Info.plist')
 support_group.new_file('XcodeSupport/XPC/XPC.entitlements')
-
-supervisor_ref = scripts_group.new_file('scripts/local-llm-supervisor')
-app_target.resources_build_phase.add_file_reference(supervisor_ref, true)
 
 project.save
 

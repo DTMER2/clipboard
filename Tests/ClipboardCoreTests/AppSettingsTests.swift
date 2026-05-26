@@ -50,7 +50,7 @@ struct AppSettingsTests {
     @Test
     func legacyDeveloperLocalLLMPathMigratesToDemoPath() {
         let defaults = makeIsolatedDefaults()
-        defaults.set("/Users/example/local_model/translategemma-12b-it-4bit", forKey: "settings.localLLMModelPath")
+        defaults.set("/Users/yamadatarou/local_model/translategemma-12b-it-4bit", forKey: "settings.localLLMModelPath")
 
         let settings = AppSettings(userDefaults: defaults)
 
