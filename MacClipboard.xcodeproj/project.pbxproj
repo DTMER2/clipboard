@@ -432,6 +432,7 @@
 				94414220BE90064DE2AA6F27 /* Sources */,
 				3E2C956E684D6B83DDFB2787 /* Frameworks */,
 				8106894A79009FC2A13C3520 /* Resources */,
+				B711B3A58D7546B4AAE2BC92 /* Copy Local LLM Runtime */,
 				282E9B5896227769A8D98D3C /* Embed Foundation Extensions */,
 				841D79FB922778DDD60C999C /* Embed XPC Services */,
 			);
@@ -511,6 +512,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		B711B3A58D7546B4AAE2BC92 /* Copy Local LLM Runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/LocalLLMRuntime",
+			);
+			name = "Copy Local LLM Runtime";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/LocalLLMRuntime",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\n\nRUNTIME_SRC=\"${PROJECT_DIR}/LocalLLMRuntime\"\nRUNTIME_DST=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/LocalLLMRuntime\"\n\nif [ -x \"${RUNTIME_SRC}/bin/python3\" ] && [ -f \"${RUNTIME_SRC}/.macclipboard-runtime-ready\" ]; then\n  rm -rf \"${RUNTIME_DST}\"\n  mkdir -p \"$(dirname \"${RUNTIME_DST}\")\"\n  ditto \"${RUNTIME_SRC}\" \"${RUNTIME_DST}\"\nelif [ \"${CONFIGURATION}\" = \"Release\" ]; then\n  echo \"error: LocalLLMRuntime is missing or incomplete. Run scripts/build-local-llm-runtime before archiving the distribution build.\"\n  exit 1\nelse\n  echo \"warning: LocalLLMRuntime is missing. Local LLM auto-start will use MACCLIPBOARD_LLM_PYTHON or system python for this debug build.\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		050D0C8E3964C33668D554D5 /* Sources */ = {
@@ -756,7 +781,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -991,7 +1016,7 @@
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;

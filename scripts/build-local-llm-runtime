@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_DIR="${MACCLIPBOARD_LLM_RUNTIME_DIR:-"${ROOT_DIR}/LocalLLMRuntime"}"
+MLX_LM_PACKAGE="${MACCLIPBOARD_MLX_LM_PACKAGE:-mlx-lm}"
+READY_MARKER="${RUNTIME_DIR}/.macclipboard-runtime-ready"
+
+python_is_supported() {
+  "$1" - <<'PY' >/dev/null 2>&1
+import platform
+import sys
+
+raise SystemExit(
+    0
+    if (3, 10) <= sys.version_info[:2] <= (3, 13)
+    and platform.machine() == "arm64"
+    else 1
+)
+PY
+}
+
+resolve_python() {
+  if [[ -n "${PYTHON:-}" ]]; then
+    python_is_supported "${PYTHON}" || {
+      echo "error: PYTHON must point to an arm64 Python 3.10-3.13 because MLX wheels are Apple Silicon only." >&2
+      return 1
+    }
+    printf '%s\n' "${PYTHON}"
+    return 0
+  fi
+
+  local candidate
+  for candidate in \
+    /opt/homebrew/opt/python@3.13/bin/python3.13 \
+    /opt/homebrew/opt/python@3.12/bin/python3.12 \
+    /opt/homebrew/opt/python@3.11/bin/python3.11 \
+    /opt/homebrew/opt/python@3.10/bin/python3.10 \
+    python3.13 \
+    python3.12 \
+    python3.11 \
+    python3.10 \
+    python3
+  do
+    if command -v "${candidate}" >/dev/null 2>&1; then
+      local resolved
+      resolved="$(command -v "${candidate}")"
+      if python_is_supported "${resolved}"; then
+        printf '%s\n' "${resolved}"
+        return 0
+      fi
+    fi
+  done
+
+  echo "error: arm64 Python 3.10-3.13 is required to build the bundled MLX runtime." >&2
+  echo "Install one, then rerun with PYTHON=/opt/homebrew/opt/python@3.12/bin/python3.12 scripts/build-local-llm-runtime." >&2
+  return 1
+}
+
+PYTHON_BIN="$(resolve_python)"
+
+if [[ "${1:-}" == "--recreate" ]]; then
+  rm -rf "${RUNTIME_DIR}"
+fi
+
+if [[ ! -f "${READY_MARKER}" ]]; then
+  rm -rf "${RUNTIME_DIR}"
+fi
+
+if [[ ! -x "${RUNTIME_DIR}/bin/python3" ]]; then
+  "${PYTHON_BIN}" -m venv --copies "${RUNTIME_DIR}"
+fi
+
+"${RUNTIME_DIR}/bin/python3" -m pip install --upgrade pip setuptools wheel
+"${RUNTIME_DIR}/bin/python3" -m pip install --upgrade "${MLX_LM_PACKAGE}"
+
+"${RUNTIME_DIR}/bin/python3" - <<'PY'
+import importlib.util
+import pathlib
+import sys
+
+missing = [
+    module
+    for module in ("mlx", "mlx_lm.server")
+    if importlib.util.find_spec(module) is None
+]
+if missing:
+    raise SystemExit(f"missing runtime modules: {', '.join(missing)}")
+
+print(f"Local LLM runtime ready: {pathlib.Path(sys.executable).resolve()}")
+PY
+
+find "${RUNTIME_DIR}" -type f -name '*.py' -exec chmod 0644 {} +
+date -u +"%Y-%m-%dT%H:%M:%SZ" > "${READY_MARKER}"
+
+if [[ -L "${RUNTIME_DIR}/bin/python3" ]]; then
+  echo "warning: ${RUNTIME_DIR}/bin/python3 is a symlink. Use a self-contained Python build for App Store distribution." >&2
+fi

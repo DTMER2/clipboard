@@ -28,6 +28,7 @@ DerivedData/
 .deriveddata-dev/
 .dev-app
 build/
+LocalLLMRuntime/
 
 # SwiftPM local state
 .swiftpm/

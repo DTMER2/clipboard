@@ -607,6 +607,7 @@ private final class LocalLLMRuntimeManager {
         ]
         environment["PATH"] = pathEntries.joined(separator: ":")
         environment["PYTHONUNBUFFERED"] = "1"
+        environment["PYTHONNOUSERSITE"] = "1"
         environment["MACCLIPBOARD_LLM_RUNTIME_DIR"] = runtimeDirectory.path
         environment["TMPDIR"] = runtimeDirectory.path
         return environment
@@ -618,12 +619,41 @@ private final class LocalLLMRuntimeManager {
             return configured
         }
 
+        if let bundled = bundledRuntimePythonPath() {
+            return bundled
+        }
+
         let candidates = [
             "/usr/local/bin/python3",
             "/opt/homebrew/bin/python3",
             "/usr/bin/python3"
         ]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/python3"
+    }
+
+    private func bundledRuntimePythonPath() -> String? {
+        let candidates = [
+            Bundle.main.privateFrameworksURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3"),
+            Bundle.main.privateFrameworksURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent(".venv", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3"),
+            Bundle.main.resourceURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3"),
+            Bundle.main.resourceURL?
+                .appendingPathComponent("LocalLLMRuntime", isDirectory: true)
+                .appendingPathComponent(".venv", isDirectory: true)
+                .appendingPathComponent("bin", isDirectory: true)
+                .appendingPathComponent("python3")
+        ].compactMap { $0 }
+
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
     }
 
     private static func decodeSupervisorResult(_ data: Data) throws -> LocalLLMSupervisorResult {

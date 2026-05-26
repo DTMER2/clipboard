@@ -45,6 +45,7 @@ def apply_project_settings(project)
     config.build_settings['SDKROOT'] = 'macosx'
     config.build_settings['CODE_SIGN_STYLE'] = 'Automatic'
     config.build_settings['DEVELOPMENT_TEAM'] = ''
+    config.build_settings['ENABLE_USER_SCRIPT_SANDBOXING'] = 'NO'
   end
 end
 
@@ -147,6 +148,27 @@ support_group.new_file('XcodeSupport/XPC/XPC.entitlements')
 
 supervisor_ref = scripts_group.new_file('scripts/local-llm-supervisor')
 app_target.resources_build_phase.add_file_reference(supervisor_ref, true)
+
+runtime_phase = app_target.new_shell_script_build_phase('Copy Local LLM Runtime')
+runtime_phase.shell_script = <<~'SH'
+  set -euo pipefail
+
+  RUNTIME_SRC="${PROJECT_DIR}/LocalLLMRuntime"
+  RUNTIME_DST="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/LocalLLMRuntime"
+
+  if [ -x "${RUNTIME_SRC}/bin/python3" ] && [ -f "${RUNTIME_SRC}/.macclipboard-runtime-ready" ]; then
+    rm -rf "${RUNTIME_DST}"
+    mkdir -p "$(dirname "${RUNTIME_DST}")"
+    ditto "${RUNTIME_SRC}" "${RUNTIME_DST}"
+  elif [ "${CONFIGURATION}" = "Release" ]; then
+    echo "error: LocalLLMRuntime is missing or incomplete. Run scripts/build-local-llm-runtime before archiving the distribution build."
+    exit 1
+  else
+    echo "warning: LocalLLMRuntime is missing. Local LLM auto-start will use MACCLIPBOARD_LLM_PYTHON or system python for this debug build."
+  fi
+SH
+runtime_phase.input_paths = ['$(PROJECT_DIR)/LocalLLMRuntime']
+runtime_phase.output_paths = ['$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/LocalLLMRuntime']
 
 project.save
 

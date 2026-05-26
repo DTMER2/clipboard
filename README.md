@@ -33,6 +33,7 @@ macOS 14 以降向けのクリップボード履歴アプリのスキャフォ�
   - OpenAI 互換のローカルエンドポイントを自動検出
   - モデルフォルダを security-scoped bookmark で保存
   - 設定画面でユーザーが指定したモデルフォルダは、暗黙検出される共通 localhost エンドポイントより優先して on-demand 起動に使う
+  - 配布ビルドでは `LocalLLMRuntime` に同梱した `mlx-lm` runtime を使って、ユーザーはモデルフォルダを選ぶだけで翻訳できる
   - App Store スクリーンショット用のデモパス: `/Users/demo/Models/translategemma-12b-it-4bit`
 - Widget:
   - 共有スナップショット上位 5 件を読み取り
@@ -70,12 +71,26 @@ ruby scripts/generate_xcodeproj.rb
 xcodebuild -project MacClipboard.xcodeproj -scheme MacClipboard -configuration Debug -derivedDataPath .deriveddata CODE_SIGNING_ALLOWED=NO build
 ```
 
+## Local LLM runtime 同梱
+
+配布版ではアプリ内の `Contents/Frameworks/LocalLLMRuntime/bin/python3` を優先して使う。ユーザーは設定画面の `Choose...` でモデルフォルダを選ぶだけでよい。
+
+配布アーカイブ前に runtime を作る。
+
+```bash
+scripts/build-local-llm-runtime
+```
+
+作成先は既定で repo 直下の `LocalLLMRuntime/`。このフォルダは git 管理外で、Xcode の `Copy Local LLM Runtime` build phase が app bundle の `Contents/Frameworks/LocalLLMRuntime` にコピーする。Release build では `LocalLLMRuntime/bin/python3` と `.macclipboard-runtime-ready` がない場合に失敗する。
+
+`mlx` wheel の対応範囲に合わせるため、runtime 作成には arm64 Python 3.10-3.13 を使う。必要なら `PYTHON=/opt/homebrew/opt/python@3.12/bin/python3.12 scripts/build-local-llm-runtime` のように明示する。
+
 ## App Store 配布メモ
 
 - App のカテゴリは `public.app-category.productivity`。
 - Release entitlements は sandbox / app group / user-selected read-only / app-scope bookmarks / local networking のみを使い、個人環境の absolute-path temporary exception は含めない。
 - Local LLM の既定モデルパスはデモ用表示にしている。実利用では設定画面の `Choose...` からユーザーがモデルフォルダを選択する。手入力した path も保存されるが、sandbox 配布では security-scoped bookmark を作るために `Choose...` を使う。
-- Local LLM の自動起動 supervisor は、App Bundle 内の `local-llm-supervisor` または `MACCLIPBOARD_LLM_SUPERVISOR` 環境変数で指定されたスクリプトを使う。配布版で自動起動を有効にする場合は、必要なスクリプトとランタイムの同梱方法を別途確定する。
+- Local LLM の自動起動 supervisor は、App Bundle 内の `local-llm-supervisor` と `LocalLLMRuntime` を使う。開発時だけ `MACCLIPBOARD_LLM_SUPERVISOR` / `MACCLIPBOARD_LLM_PYTHON` で上書き可能。
 - App Store Connect に出す前に Bundle ID / App Group / Team ID / Copyright / Privacy Nutrition Label を実値に更新する。
 
 ## 開発中のアプリ起動
