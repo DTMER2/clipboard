@@ -15,8 +15,8 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "EE7A84EF9C7412446079CBD2"
-               BuildableName = "MacClipboardApp.app"
-               BlueprintName = "MacClipboardApp"
+               BuildableName = "MacClipboard.app"
+               BlueprintName = "MacClipboard"
                ReferencedContainer = "container:MacClipboard.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,8 +45,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "EE7A84EF9C7412446079CBD2"
-            BuildableName = "MacClipboardApp.app"
-            BlueprintName = "MacClipboardApp"
+            BuildableName = "MacClipboard.app"
+            BlueprintName = "MacClipboard"
             ReferencedContainer = "container:MacClipboard.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
@@ -78,8 +78,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "EE7A84EF9C7412446079CBD2"
-            BuildableName = "MacClipboardApp.app"
-            BlueprintName = "MacClipboardApp"
+            BuildableName = "MacClipboard.app"
+            BlueprintName = "MacClipboard"
             ReferencedContainer = "container:MacClipboard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -95,8 +95,8 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "EE7A84EF9C7412446079CBD2"
-            BuildableName = "MacClipboardApp.app"
-            BlueprintName = "MacClipboardApp"
+            BuildableName = "MacClipboard.app"
+            BlueprintName = "MacClipboard"
             ReferencedContainer = "container:MacClipboard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

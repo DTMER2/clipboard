@@ -1,69 +1,62 @@
+import AppKit
 import Carbon.HIToolbox
 import ClipboardCore
+import ImageIO
+import QuickLookThumbnailing
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct QuickPanelView: View {
     @ObservedObject var viewModel: QuickPanelViewModel
     @ObservedObject var settings: AppSettings
     @State private var keyMonitor: Any?
+    @State private var hoveredImageItemID: UUID?
+    @State private var imagePreviewCache: [UUID: NSImage] = [:]
+    @State private var previewLoadingItemIDs: Set<UUID> = []
+    @State private var previewUnavailableItemIDs: Set<UUID> = []
+    @State private var previewTasks: [UUID: Task<Void, Never>] = [:]
+    @FocusState private var isSearchFieldFocused: Bool
 
     var body: some View {
-        VStack(spacing: 12) {
-            searchBar
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 12) {
+                searchBar
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(viewModel.filteredItems, id: \.id) { item in
-                            row(for: item)
-                                .id(item.id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(viewModel.filteredItems, id: \.id) { item in
+                                row(for: item)
+                                    .id(item.id)
+                            }
                         }
                     }
-                }
-                .frame(minHeight: 280)
-                .onChange(of: viewModel.selectedItemID) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.14)) {
+                    .onChange(of: viewModel.selectedItemID) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                    .onAppear {
+                        guard let id = viewModel.selectedItemID else { return }
                         proxy.scrollTo(id, anchor: .center)
                     }
                 }
-                .onAppear {
-                    guard let id = viewModel.selectedItemID else { return }
-                    proxy.scrollTo(id, anchor: .center)
-                }
-            }
+                .frame(minHeight: 280)
 
-            HStack(spacing: 10) {
-                Text("Click item to copy")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.62))
-                Spacer()
                 if let error = viewModel.errorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    HStack {
+                        Spacer()
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
         }
         .padding(14)
         .frame(width: 520, height: 430)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.96),
-                            Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.98)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-        )
+        .background(panelBackground)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.22), value: viewModel.copiedItemID)
         .onChange(of: viewModel.copiedItemID) { _, copiedID in
@@ -71,11 +64,24 @@ struct QuickPanelView: View {
             viewModel.dismissAfterCopyBegan()
         }
         .onAppear {
-            viewModel.reload()
             installKeyMonitor()
+            focusSearchField()
         }
         .onDisappear {
             removeKeyMonitor()
+            hoveredImageItemID = nil
+            cancelPreviewTasks()
+        }
+        .onChange(of: viewModel.selectedItemID) { _, _ in
+            guard viewModel.copiedItemID == nil else { return }
+            focusSearchField()
+        }
+        .onChange(of: viewModel.filteredItems.map(\.id)) { _, visibleIDs in
+            guard let hoveredImageItemID,
+                  !visibleIDs.contains(hoveredImageItemID) else {
+                return
+            }
+            self.hoveredImageItemID = nil
         }
         .onMoveCommand { direction in
             switch direction {
@@ -102,9 +108,9 @@ struct QuickPanelView: View {
             TextField("Filter clipboard", text: $viewModel.searchText)
                 .textFieldStyle(.plain)
                 .foregroundStyle(.white.opacity(0.94))
+                .focused($isSearchFieldFocused)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.black.opacity(0.44))
@@ -148,8 +154,7 @@ struct QuickPanelView: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(backgroundFill)
@@ -157,7 +162,265 @@ struct QuickPanelView: View {
         }
         .buttonStyle(.plain)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { isHovering in
+            updateImagePreviewHover(isHovering: isHovering, item: item)
+        }
+        .background(
+            ImagePreviewPopoverPresenter(
+                isPresented: hoveredImageItemID == item.id && isPreviewable(item),
+                content: previewPopoverContent(for: item)
+            )
+        )
         .disabled(viewModel.copiedItemID != nil)
+    }
+
+    private var panelBackground: some View {
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.96),
+                        Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.98)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+    }
+
+    private func previewPopoverContent(for item: ClipboardItem) -> ImagePreviewPopoverContentState {
+        if let image = imagePreviewCache[item.id] {
+            return .image(image)
+        }
+        if previewUnavailableItemIDs.contains(item.id) {
+            return .unavailable
+        }
+        return .loading
+    }
+
+    private func updateImagePreviewHover(isHovering: Bool, item: ClipboardItem) {
+        guard isPreviewable(item) else {
+            if isHovering {
+                hoveredImageItemID = nil
+            }
+            return
+        }
+
+        if isHovering {
+            hoveredImageItemID = item.id
+            loadPreviewImageIfNeeded(for: item)
+        } else if hoveredImageItemID == item.id {
+            hoveredImageItemID = nil
+        }
+    }
+
+    private func isPreviewable(_ item: ClipboardItem) -> Bool {
+        switch item.kind {
+        case .image, .file:
+            return item.binaryRef != nil
+        case .text:
+            return false
+        }
+    }
+
+    private func loadPreviewImageIfNeeded(for item: ClipboardItem) {
+        guard imagePreviewCache[item.id] == nil,
+              !previewLoadingItemIDs.contains(item.id) else {
+            return
+        }
+        previewUnavailableItemIDs.remove(item.id)
+
+        guard let binaryRef = item.binaryRef else {
+            previewUnavailableItemIDs.insert(item.id)
+            return
+        }
+
+        let itemID = item.id
+        let kind = item.kind
+        let uti = item.uti
+        previewLoadingItemIDs.insert(itemID)
+        previewTasks[itemID] = Task {
+            let imageData = await Self.makeDirectPreviewImageData(kind: kind, binaryRef: binaryRef, uti: uti)
+            guard !Task.isCancelled else { return }
+
+            if let imageData,
+               let image = NSImage(data: imageData) {
+                imagePreviewCache[itemID] = image
+                previewLoadingItemIDs.remove(itemID)
+                previewUnavailableItemIDs.remove(itemID)
+                previewTasks[itemID] = nil
+                return
+            }
+
+            previewTasks[itemID] = nil
+            if kind == .file {
+                loadQuickLookPreview(itemID: itemID, binaryRef: binaryRef)
+            } else {
+                previewLoadingItemIDs.remove(itemID)
+                previewUnavailableItemIDs.insert(itemID)
+            }
+        }
+    }
+
+    private func loadQuickLookPreview(itemID: UUID, binaryRef: BinaryRef) {
+        previewLoadingItemIDs.insert(itemID)
+
+        do {
+            let fileURL = try FileBackedBinaryStore().resolveURL(from: binaryRef)
+            let accessGranted = fileURL.startAccessingSecurityScopedResource()
+            let request = QLThumbnailGenerator.Request(
+                fileAt: fileURL,
+                size: CGSize(width: 480, height: 360),
+                scale: NSScreen.main?.backingScaleFactor ?? 2,
+                representationTypes: .thumbnail
+            )
+
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { thumbnail, _ in
+                if accessGranted {
+                    fileURL.stopAccessingSecurityScopedResource()
+                }
+
+                guard let image = thumbnail?.nsImage else {
+                    Task { @MainActor in
+                        previewLoadingItemIDs.remove(itemID)
+                        previewUnavailableItemIDs.insert(itemID)
+                    }
+                    return
+                }
+
+                Task { @MainActor in
+                    imagePreviewCache[itemID] = image
+                    previewLoadingItemIDs.remove(itemID)
+                    previewUnavailableItemIDs.remove(itemID)
+                }
+            }
+        } catch {
+            previewLoadingItemIDs.remove(itemID)
+            previewUnavailableItemIDs.insert(itemID)
+        }
+    }
+
+    private func cancelPreviewTasks() {
+        previewTasks.values.forEach { $0.cancel() }
+        previewTasks.removeAll()
+        previewLoadingItemIDs.removeAll()
+    }
+
+    nonisolated private static func makeDirectPreviewImageData(kind: ClipboardItemKind, binaryRef: BinaryRef, uti: String?) async -> Data? {
+        await Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil }
+
+            do {
+                let fileURL = try FileBackedBinaryStore().resolveURL(from: binaryRef)
+                let accessGranted = fileURL.startAccessingSecurityScopedResource()
+                defer {
+                    if accessGranted {
+                        fileURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+
+                let type = previewType(for: fileURL, uti: uti)
+                if kind == .image || type?.conforms(to: .image) == true {
+                    return imageThumbnailData(for: fileURL)
+                }
+
+                if type?.conforms(to: .pdf) == true {
+                    return pdfFirstPageThumbnailData(for: fileURL)
+                }
+
+                return nil
+            } catch {
+                return nil
+            }
+        }.value
+    }
+
+    nonisolated private static func previewType(for fileURL: URL, uti: String?) -> UTType? {
+        if let uti,
+           let type = UTType(uti) {
+            return type
+        }
+        return UTType(filenameExtension: fileURL.pathExtension)
+    }
+
+    nonisolated private static func imageThumbnailData(for fileURL: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else {
+            return nil
+        }
+
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 720
+        ] as CFDictionary
+
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
+            return nil
+        }
+        return pngData(for: image)
+    }
+
+    nonisolated private static func pdfFirstPageThumbnailData(for fileURL: URL) -> Data? {
+        guard let document = CGPDFDocument(fileURL as CFURL),
+              let page = document.page(at: 1) else {
+            return nil
+        }
+
+        let pageRect = page.getBoxRect(.cropBox)
+        guard pageRect.width > 0, pageRect.height > 0 else {
+            return nil
+        }
+
+        let scale = min(480 / pageRect.width, 360 / pageRect.height)
+        let width = max(1, Int((pageRect.width * scale).rounded(.up)))
+        let height = max(1, Int((pageRect.height * scale).rounded(.up)))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -pageRect.minX, y: -pageRect.minY)
+        context.drawPDFPage(page)
+
+        guard let image = context.makeImage() else {
+            return nil
+        }
+        return pngData(for: image)
+    }
+
+    nonisolated private static func pngData(for image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            return nil
+        }
+        return data as Data
     }
 
     private func rowBackgroundFill(isCopied: Bool, isSelected: Bool) -> Color {
@@ -220,5 +483,135 @@ struct QuickPanelView: View {
         if flags.contains(.control) { value |= UInt32(controlKey) }
         if flags.contains(.shift) { value |= UInt32(shiftKey) }
         return value
+    }
+
+    private func focusSearchField() {
+        DispatchQueue.main.async {
+            isSearchFieldFocused = true
+        }
+    }
+}
+
+@MainActor
+private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
+    let isPresented: Bool
+    let content: ImagePreviewPopoverContentState
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.anchorView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.anchorView = nsView
+        guard isPresented else {
+            context.coordinator.close()
+            return
+        }
+        context.coordinator.show(content: content, from: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.close()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        weak var anchorView: NSView?
+        private var popover: NSPopover?
+        private var pendingShowTask: Task<Void, Never>?
+        private let previewWidth: CGFloat = 240
+        private let previewHeight: CGFloat = 180
+        private let contentPadding: CGFloat = 10
+
+        func show(content: ImagePreviewPopoverContentState, from anchorView: NSView) {
+            let popover = self.popover ?? makePopover()
+            let content = ImagePreviewPopoverContent(
+                state: content,
+                width: previewWidth,
+                height: previewHeight,
+                padding: contentPadding
+            )
+
+            if let hostingController = popover.contentViewController as? NSHostingController<ImagePreviewPopoverContent> {
+                hostingController.rootView = content
+            } else {
+                popover.contentViewController = NSHostingController(rootView: content)
+            }
+
+            popover.contentSize = CGSize(
+                width: previewWidth + (contentPadding * 2),
+                height: previewHeight + (contentPadding * 2)
+            )
+
+            guard !popover.isShown else { return }
+            pendingShowTask?.cancel()
+            pendingShowTask = Task { @MainActor [weak self, weak anchorView] in
+                await Task.yield()
+                guard let self,
+                      !Task.isCancelled,
+                      let anchorView,
+                      anchorView === self.anchorView,
+                      anchorView.window != nil,
+                      !anchorView.bounds.isEmpty,
+                      !popover.isShown else {
+                    return
+                }
+                popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .maxX)
+            }
+        }
+
+        func close() {
+            pendingShowTask?.cancel()
+            pendingShowTask = nil
+            popover?.close()
+        }
+
+        private func makePopover() -> NSPopover {
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.animates = false
+            self.popover = popover
+            return popover
+        }
+    }
+}
+
+private enum ImagePreviewPopoverContentState {
+    case image(NSImage)
+    case loading
+    case unavailable
+}
+
+private struct ImagePreviewPopoverContent: View {
+    let state: ImagePreviewPopoverContentState
+    let width: CGFloat
+    let height: CGFloat
+    let padding: CGFloat
+
+    var body: some View {
+        Group {
+            switch state {
+            case .image(let image):
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+            case .loading:
+                ProgressView()
+                    .controlSize(.small)
+            case .unavailable:
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 28, weight: .regular))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: width, height: height)
+        .padding(padding)
+        .allowsHitTesting(false)
     }
 }

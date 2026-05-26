@@ -1,4 +1,5 @@
 import ClipboardCore
+import Combine
 import Foundation
 
 @MainActor
@@ -9,11 +10,16 @@ final class ClipboardListViewModel: ObservableObject {
 
     private let repository: ClipboardRepositoryProtocol
     private let copyService: CopyServiceProtocol
-    private var refreshTimer: Timer?
+    private var repositoryChangesCancellable: AnyCancellable?
 
     init(repository: ClipboardRepositoryProtocol, copyService: CopyServiceProtocol) {
         self.repository = repository
         self.copyService = copyService
+        repositoryChangesCancellable = NotificationCenter.default
+            .publisher(for: .clipboardRepositoryDidChange, object: repository as AnyObject)
+            .sink { [weak self] _ in
+                self?.refresh()
+            }
     }
 
     var filteredItems: [ClipboardItem] {
@@ -25,20 +31,6 @@ final class ClipboardListViewModel: ObservableObject {
             $0.previewText.localizedCaseInsensitiveContains(query)
                 || ($0.sourceAppBundleID?.localizedCaseInsensitiveContains(query) ?? false)
         }
-    }
-
-    func startRefreshing() {
-        stopRefreshing()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
-            }
-        }
-    }
-
-    func stopRefreshing() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
     }
 
     func refresh() {

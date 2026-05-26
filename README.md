@@ -26,6 +26,13 @@ macOS 14 以降向けのクリップボード履歴アプリのスキャフォ�
   - 検索 / ピン留め / コピー / 削除に対応したメニューバー一覧
   - キーボード操作対応のクイックパネル（`↑/↓/Enter/Esc`）
   - グローバルショートカット対応（ユーザー設定）
+  - 選択テキストを Google Chrome で Google 検索するショートカット（既定 `Ctrl+Opt+S`）
+  - 起動時 / 設定画面から開ける全機能チュートリアル
+- Local LLM:
+  - 選択テキストをローカル LLM で翻訳するショートカット（既定 `Ctrl+Opt+G`）
+  - OpenAI 互換のローカルエンドポイントを自動検出
+  - モデルフォルダを security-scoped bookmark で保存
+  - App Store スクリーンショット用のデモパス: `/Users/demo/Models/translategemma-12b-it-4bit`
 - Widget:
   - 共有スナップショット上位 5 件を読み取り
   - `WidgetCopyIntent` を実行
@@ -37,7 +44,7 @@ macOS 14 以降向けのクリップボード履歴アプリのスキャフォ�
 - `Package.swift`
 - `MacClipboard.xcodeproj` 生成済み Xcode プロジェクト（app / widget / xpc を接続済み）
 - `Sources/ClipboardCore` コアモデル / サービス / リポジトリ / XPC 契約
-- `Sources/MacClipboardApp` メニューバーアプリ
+- `Sources/MacClipboardApp` メニューバーアプリ本体
 - `Sources/ClipboardWidgetExtension` Widget + App Intent
 - `Sources/ClipboardCopyHelper` XPC ヘルパーホスト
 - `Tests/ClipboardCoreTests` ポリシー / ハッシュのテスト
@@ -59,13 +66,33 @@ ruby scripts/generate_xcodeproj.rb
 ## Xcode ビルド確認（CLI）
 
 ```bash
-xcodebuild -project MacClipboard.xcodeproj -scheme MacClipboardApp -configuration Debug -derivedDataPath .deriveddata CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project MacClipboard.xcodeproj -scheme MacClipboard -configuration Debug -derivedDataPath .deriveddata CODE_SIGNING_ALLOWED=NO build
 ```
+
+## App Store 配布メモ
+
+- App のカテゴリは `public.app-category.productivity`。
+- Release entitlements は sandbox / app group / user-selected read-only / app-scope bookmarks / local networking のみを使い、個人環境の absolute-path temporary exception は含めない。
+- Local LLM の既定モデルパスはデモ用表示にしている。実利用では設定画面の `Choose...` からユーザーがモデルフォルダを選択する。
+- Local LLM の自動起動 supervisor は、App Bundle 内の `local-llm-supervisor` または `MACCLIPBOARD_LLM_SUPERVISOR` 環境変数で指定されたスクリプトを使う。配布版で自動起動を有効にする場合は、必要なスクリプトとランタイムの同梱方法を別途確定する。
+- App Store Connect に出す前に Bundle ID / App Group / Team ID / Copyright / Privacy Nutrition Label を実値に更新する。
+
+## 開発中のアプリ起動
+
+アクセシビリティ許可を維持したまま開発版を起動する場合は、Archive/export ではなく固定パスの Debug app を使う。
+
+```bash
+scripts/run-dev-app
+```
+
+このスクリプトは Debug build を署名し、repo内の固定パス `.dev-app/MacClipboard.app` に同期して起動する。初回だけその app にアクセシビリティ許可を付与すれば、以後は同じパスを上書きして使える。
+
+別の固定場所に置きたい場合は `MACCLIPBOARD_DEV_INSTALL_ROOT=~/Applications/MacClipboardDev scripts/run-dev-app` のように指定する。
 
 ## Xcode で実行
 
 1. `MacClipboard.xcodeproj` を開く
-2. `MacClipboardApp` スキームを選択する
+2. `MacClipboard` スキームを選択する
 3. 必要に応じてターゲット設定で署名チームを設定する
 4. 実行（`⌘R`）
 

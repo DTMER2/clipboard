@@ -1,4 +1,8 @@
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+Icon?
 
 # Xcode user data
 *.xcuserstate
@@ -8,16 +12,36 @@ xcuserdata/
 MacClipboard.xcodeproj/xcuserdata/
 MacClipboard.xcodeproj/project.xcworkspace/xcuserdata/
 
-# Build artifacts
+# Xcode build artifacts
+DerivedData/
+*.xcresult
+*.dSYM/
+*.ipa
+*.app
+
+# SwiftPM build artifacts
 .build/
+
+# Project-local build artifacts
 .deriveddata/
 .deriveddata-release/
-DerivedData/
+.deriveddata-dev/
+.dev-app
 build/
 
 # SwiftPM local state
 .swiftpm/
 
+# Logs and temporary files
+*.log
+*.tmp
+.cache/
+
+# Local environment
+.env
+.env.*
+!.env.example
+
 # Local editor settings
 .vscode/
-.cache/
+.idea/

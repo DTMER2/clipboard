@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import UniformTypeIdentifiers
 
 public enum ClipboardItemKind: String, Codable, CaseIterable, Sendable {
     case text
@@ -9,6 +10,7 @@ public enum ClipboardItemKind: String, Codable, CaseIterable, Sendable {
 
 public enum BinaryRefMode: String, Codable, Sendable {
     case securityScopedBookmark
+    case filePath
 }
 
 public struct BinaryRef: Codable, Equatable, Sendable {
@@ -107,6 +109,9 @@ public final class ClipboardItem {
         case .image:
             return originalFilename ?? "Image"
         case .file:
+            if let uti, let type = UTType(uti), type.conforms(to: .movie) || type.conforms(to: .video) {
+                return originalFilename ?? "Video"
+            }
             return originalFilename ?? "File"
         }
     }

@@ -3,34 +3,51 @@ import Foundation
 
 public enum ClipboardHashing {
     public static func hash(text: String) -> String {
-        hash(data: Data(text.utf8), prefix: "text")
+        var hasher = SHA256()
+        update(&hasher, string: "text")
+        update(&hasher, string: text)
+        return finalize(hasher)
     }
 
     public static func hash(text: String, formattedTextType: String?, formattedTextData: Data?) -> String {
-        var payload = Data(text.utf8)
+        var hasher = SHA256()
+        update(&hasher, string: "text")
+        update(&hasher, string: text)
         if let formattedTextType {
-            payload.append(0x00)
-            payload.append(Data(formattedTextType.utf8))
+            updateSeparator(&hasher)
+            update(&hasher, string: formattedTextType)
         }
         if let formattedTextData {
-            payload.append(0x00)
-            payload.append(formattedTextData)
+            updateSeparator(&hasher)
+            hasher.update(data: formattedTextData)
         }
-        return hash(data: payload, prefix: "text")
+        return finalize(hasher)
     }
 
     public static func hash(binary: Data, prefix: String) -> String {
-        hash(data: binary, prefix: prefix)
+        var hasher = SHA256()
+        update(&hasher, string: prefix)
+        hasher.update(data: binary)
+        return finalize(hasher)
     }
 
     public static func hash(url: URL) -> String {
-        hash(data: Data(url.path.utf8), prefix: "file")
+        var hasher = SHA256()
+        update(&hasher, string: "file")
+        update(&hasher, string: url.path)
+        return finalize(hasher)
     }
 
-    private static func hash(data: Data, prefix: String) -> String {
-        var prefixed = Data(prefix.utf8)
-        prefixed.append(data)
-        let digest = SHA256.hash(data: prefixed)
+    private static func update(_ hasher: inout SHA256, string: String) {
+        hasher.update(data: Data(string.utf8))
+    }
+
+    private static func updateSeparator(_ hasher: inout SHA256) {
+        hasher.update(data: [0x00])
+    }
+
+    private static func finalize(_ hasher: SHA256) -> String {
+        let digest = hasher.finalize()
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 }

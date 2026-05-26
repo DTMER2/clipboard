@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
     let onClearHistory: () -> Void
+    let onShowWelcomeGuide: () -> Void
 
     @State private var newExcludedBundleID = ""
     @State private var hotkeyMonitor: Any?
@@ -16,6 +17,7 @@ struct SettingsView: View {
 
     private enum RecordingTarget: Equatable {
         case globalHotkey
+        case googleSearchHotkey
         case lookupHotkey
         case panelMoveUp
         case panelMoveDown
@@ -63,11 +65,46 @@ struct SettingsView: View {
 
                 Divider()
 
-                Text("Selection Lookup")
+                Text("Google Search")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Text("Shows a Google meaning popup for the selected text. Accessibility permission is required.")
+                Text("Opens Google Chrome and searches the selected text. Accessibility permission is required.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Text(shortcutDescription(settings.googleSearchHotkeyConfiguration, emptyText: "Not set"))
+                        .font(.system(.body, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+
+                    Button(recordButtonTitle(for: .googleSearchHotkey)) {
+                        toggleRecording(.googleSearchHotkey)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button("Use Ctrl+Opt+S") {
+                        settings.googleSearchHotkeyConfiguration = AppSettings.defaultGoogleSearchHotkeyConfiguration
+                        stopRecordingInput()
+                    }
+
+                    Button("Clear") {
+                        settings.googleSearchHotkeyConfiguration = nil
+                        stopRecordingInput()
+                    }
+                }
+
+                Divider()
+
+                Text("Translation")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Shows a local LLM translation popup for the selected text. Accessibility permission is required.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -95,6 +132,54 @@ struct SettingsView: View {
                         stopRecordingInput()
                     }
                 }
+
+                Toggle("Start local model only when needed", isOn: $settings.localLLMAutoStartEnabled)
+
+                HStack(spacing: 10) {
+                    TextField("OpenAI-compatible base URL (auto if empty)", text: $settings.localLLMBaseURL)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button("Clear") {
+                        settings.localLLMBaseURL = ""
+                    }
+                }
+
+                Text("If empty, the app checks common local endpoints first, then starts its managed server on 127.0.0.1:11435 only when translation is requested.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Default Model")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 10) {
+                        TextField("Model folder path", text: $settings.localLLMModelPath)
+                            .textFieldStyle(.roundedBorder)
+
+                        Button("Choose...") {
+                            chooseLocalLLMModelFolder()
+                        }
+
+                        Button("Demo") {
+                            settings.localLLMModelPath = AppSettings.defaultLocalLLMModelPath
+                            settings.localLLMModelBookmarkData = nil
+                        }
+                    }
+
+                    Text("Demo path is a placeholder for App Store screenshots. Choose the real model folder before using on-demand local translation.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Picker("Unload after idle", selection: $settings.localLLMIdleTimeoutSeconds) {
+                    Text("1 min").tag(60)
+                    Text("3 min").tag(180)
+                    Text("5 min").tag(300)
+                    Text("10 min").tag(600)
+                    Text("15 min").tag(900)
+                }
+                .pickerStyle(.segmented)
 
                 Divider()
 
@@ -192,6 +277,10 @@ struct SettingsView: View {
             }
 
             Section("Maintenance") {
+                Button("Show Welcome Guide") {
+                    onShowWelcomeGuide()
+                }
+
                 Button(role: .destructive) {
                     showClearHistoryConfirmation = true
                 } label: {
@@ -202,9 +291,21 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section("Quit Zone") {
+                Button(role: .destructive) {
+                    NSApp.terminate(nil)
+                } label: {
+                    Text("Quit MacClipboard")
+                }
+
+                Text("Closes the menu bar app immediately.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 580, height: 600)
+        .frame(width: 640, height: 720)
         .padding(14)
         .alert("Clear all clipboard history?", isPresented: $showClearHistoryConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -270,6 +371,14 @@ struct SettingsView: View {
                     keyCode: keyCode,
                     carbonModifiers: modifiers
                 )
+            case .googleSearchHotkey:
+                guard modifiers != 0 else {
+                    return nil
+                }
+                settings.googleSearchHotkeyConfiguration = HotkeyConfiguration(
+                    keyCode: keyCode,
+                    carbonModifiers: modifiers
+                )
             case .lookupHotkey:
                 guard modifiers != 0 else {
                     return nil
@@ -330,6 +439,27 @@ struct SettingsView: View {
 
         settings.setExcluded(bundleID: bundleID, enabled: true)
         excludedAppsMessage = "Added \(bundleID)"
+    }
+
+    private func chooseLocalLLMModelFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Local LLM Model Folder"
+        panel.prompt = "Use Model"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: settings.localLLMModelPath).deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let modelURL = panel.url else {
+            return
+        }
+
+        settings.localLLMModelPath = modelURL.path
+        settings.localLLMModelBookmarkData = try? modelURL.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
     }
 
     private func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {

@@ -57,6 +57,7 @@ public struct QuickPanelKeyBindings: Codable, Equatable, Sendable {
 @MainActor
 public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
+    public static let currentWelcomeGuideVersion = 3
 
     public static let defaultHotkeyConfiguration = HotkeyConfiguration(
         keyCode: 9,
@@ -67,6 +68,17 @@ public final class AppSettings: ObservableObject {
         keyCode: 5,
         carbonModifiers: UInt32(controlKey) | UInt32(optionKey)
     )
+
+    public static let defaultGoogleSearchHotkeyConfiguration = HotkeyConfiguration(
+        keyCode: 1,
+        carbonModifiers: UInt32(controlKey) | UInt32(optionKey)
+    )
+
+    public static let defaultLocalLLMModelPath = "/Users/demo/Models/translategemma-12b-it-4bit"
+    private static let legacyTranslateGemmaLocalLLMModelPath = "/Users/yamadatarou/local_model/translategemma-12b-it-4bit"
+    private static let legacyLocalLLMModelParentPath = "/Users/yamadatarou/local_model"
+    private static let legacyQwenLocalLLMModelPath = "/Users/yamadatarou/local_model/Qwen3-4B-Instruct-2507-4bit"
+    private static let legacyExternalLocalLLMModelPath = "/Volumes/SSD_1TB/Local_LLM/LLM/Qwen3.6-35B-A3B-4bit"
 
     @Published public var pollIntervalMs: Int {
         didSet { userDefaults.set(pollIntervalMs, forKey: Keys.pollIntervalMs) }
@@ -100,6 +112,18 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var googleSearchHotkeyConfiguration: HotkeyConfiguration? {
+        didSet {
+            if let googleSearchHotkeyConfiguration {
+                if let data = try? encoder.encode(googleSearchHotkeyConfiguration) {
+                    userDefaults.set(data, forKey: Keys.googleSearchHotkeyConfiguration)
+                }
+            } else {
+                userDefaults.removeObject(forKey: Keys.googleSearchHotkeyConfiguration)
+            }
+        }
+    }
+
     @Published public var quickPanelKeyBindings: QuickPanelKeyBindings {
         didSet {
             if let data = try? encoder.encode(quickPanelKeyBindings) {
@@ -115,13 +139,53 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var localLLMBaseURL: String {
+        didSet { userDefaults.set(localLLMBaseURL, forKey: Keys.localLLMBaseURL) }
+    }
+
+    @Published public var localLLMModelPath: String {
+        didSet { userDefaults.set(localLLMModelPath, forKey: Keys.localLLMModelPath) }
+    }
+
+    @Published public var localLLMModelBookmarkData: Data? {
+        didSet {
+            if let localLLMModelBookmarkData {
+                userDefaults.set(localLLMModelBookmarkData, forKey: Keys.localLLMModelBookmarkData)
+            } else {
+                userDefaults.removeObject(forKey: Keys.localLLMModelBookmarkData)
+            }
+        }
+    }
+
+    @Published public var localLLMAutoStartEnabled: Bool {
+        didSet { userDefaults.set(localLLMAutoStartEnabled, forKey: Keys.localLLMAutoStartEnabled) }
+    }
+
+    @Published public var localLLMIdleTimeoutSeconds: Int {
+        didSet { userDefaults.set(localLLMIdleTimeoutSeconds, forKey: Keys.localLLMIdleTimeoutSeconds) }
+    }
+
+    @Published public private(set) var lastSeenWelcomeGuideVersion: Int {
+        didSet {
+            userDefaults.set(lastSeenWelcomeGuideVersion, forKey: Keys.lastSeenWelcomeGuideVersion)
+        }
+    }
+
     private enum Keys {
         static let pollIntervalMs = "settings.pollIntervalMs"
         static let excludedBundleIDs = "settings.excludedBundleIDs"
         static let hotkeyConfiguration = "settings.hotkeyConfiguration"
         static let lookupHotkeyConfiguration = "settings.lookupHotkeyConfiguration"
+        static let googleSearchHotkeyConfiguration = "settings.googleSearchHotkeyConfiguration"
         static let quickPanelKeyBindings = "settings.quickPanelKeyBindings"
         static let preserveTextFormatting = SharedSettings.preserveTextFormattingKey
+        static let localLLMBaseURL = "settings.localLLMBaseURL"
+        static let localLLMModelPath = "settings.localLLMModelPath"
+        static let localLLMModelBookmarkData = "settings.localLLMModelBookmarkData"
+        static let localLLMAutoStartEnabled = "settings.localLLMAutoStartEnabled"
+        static let localLLMIdleTimeoutSeconds = "settings.localLLMIdleTimeoutSeconds"
+        static let lastSeenWelcomeGuideVersion = "settings.lastSeenWelcomeGuideVersion"
+        static let legacyHasSeenWelcomeGuide = "settings.hasSeenWelcomeGuide"
     }
 
     private let userDefaults: UserDefaults
@@ -150,6 +214,13 @@ public final class AppSettings: ObservableObject {
             self.lookupHotkeyConfiguration = Self.defaultLookupHotkeyConfiguration
         }
 
+        if let data = userDefaults.data(forKey: Keys.googleSearchHotkeyConfiguration),
+           let decoded = try? decoder.decode(HotkeyConfiguration.self, from: data) {
+            self.googleSearchHotkeyConfiguration = decoded
+        } else {
+            self.googleSearchHotkeyConfiguration = Self.defaultGoogleSearchHotkeyConfiguration
+        }
+
         if let data = userDefaults.data(forKey: Keys.quickPanelKeyBindings),
            let decoded = try? decoder.decode(QuickPanelKeyBindings.self, from: data) {
             self.quickPanelKeyBindings = decoded
@@ -162,7 +233,46 @@ public final class AppSettings: ObservableObject {
         } else {
             self.preserveTextFormatting = SharedSettings.shouldPreserveTextFormatting()
         }
+
+        self.localLLMBaseURL = userDefaults.string(forKey: Keys.localLLMBaseURL) ?? ""
+        let storedLocalLLMModelPath = userDefaults.string(forKey: Keys.localLLMModelPath)
+        self.localLLMModelPath = [
+            Self.legacyExternalLocalLLMModelPath,
+            Self.legacyQwenLocalLLMModelPath,
+            Self.legacyTranslateGemmaLocalLLMModelPath,
+            Self.legacyLocalLLMModelParentPath
+        ].contains(storedLocalLLMModelPath)
+            ? Self.defaultLocalLLMModelPath
+            : (storedLocalLLMModelPath ?? Self.defaultLocalLLMModelPath)
+        self.localLLMModelBookmarkData = userDefaults.data(forKey: Keys.localLLMModelBookmarkData)
+
+        if userDefaults.object(forKey: Keys.localLLMAutoStartEnabled) != nil {
+            self.localLLMAutoStartEnabled = userDefaults.bool(forKey: Keys.localLLMAutoStartEnabled)
+        } else {
+            self.localLLMAutoStartEnabled = true
+        }
+
+        let storedIdleTimeout = userDefaults.integer(forKey: Keys.localLLMIdleTimeoutSeconds)
+        self.localLLMIdleTimeoutSeconds = [60, 180, 300, 600, 900].contains(storedIdleTimeout)
+            ? storedIdleTimeout
+            : 600
+
+        if userDefaults.object(forKey: Keys.lastSeenWelcomeGuideVersion) != nil {
+            self.lastSeenWelcomeGuideVersion = userDefaults.integer(forKey: Keys.lastSeenWelcomeGuideVersion)
+        } else if userDefaults.bool(forKey: Keys.legacyHasSeenWelcomeGuide) {
+            self.lastSeenWelcomeGuideVersion = 1
+        } else {
+            self.lastSeenWelcomeGuideVersion = 0
+        }
         SharedSettings.setPreserveTextFormatting(self.preserveTextFormatting)
+    }
+
+    public var shouldShowWelcomeGuideOnLaunch: Bool {
+        lastSeenWelcomeGuideVersion < Self.currentWelcomeGuideVersion
+    }
+
+    public func markWelcomeGuideSeen() {
+        lastSeenWelcomeGuideVersion = Self.currentWelcomeGuideVersion
     }
 
     public func setExcluded(bundleID: String, enabled: Bool) {

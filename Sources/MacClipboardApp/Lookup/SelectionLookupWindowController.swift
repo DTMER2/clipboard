@@ -1,7 +1,9 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+import ClipboardCore
+import Foundation
 import SwiftUI
-import WebKit
 
 struct SelectedTextContext {
     let text: String
@@ -13,9 +15,6 @@ enum SelectedTextLookupError: LocalizedError {
     case frontmostApplicationUnavailable
     case focusedElementUnavailable
     case emptySelection
-    case invalidSearchURL
-    case googleAISessionSetupRequired
-    case summaryUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -27,19 +26,13 @@ enum SelectedTextLookupError: LocalizedError {
             return "The focused element does not expose selected text."
         case .emptySelection:
             return "No text is currently selected."
-        case .invalidSearchURL:
-            return "The Google search URL could not be built."
-        case .googleAISessionSetupRequired:
-            return "A signed-in Google AI Mode session is required."
-        case .summaryUnavailable:
-            return "A meaning summary could not be extracted from the search results."
         }
     }
 }
 
 @MainActor
 struct SelectedTextReader {
-    func readCurrentSelection(promptForAccessibility: Bool = true) throws -> SelectedTextContext {
+    func readCurrentSelection(promptForAccessibility: Bool = false) throws -> SelectedTextContext {
         guard isAccessibilityTrusted(prompt: promptForAccessibility) else {
             throw SelectedTextLookupError.accessibilityPermissionRequired
         }
@@ -49,11 +42,21 @@ struct SelectedTextReader {
         }
 
         let applicationElement = AXUIElementCreateApplication(frontmostApplication.processIdentifier)
-        let focusedElement = try focusedElement(from: applicationElement)
-        let text = try selectedText(from: focusedElement)
-        let anchorRect = selectionAnchorRect(from: focusedElement)
-
-        return SelectedTextContext(text: text, anchorRect: anchorRect)
+        do {
+            let focusedElement = try focusedElement(from: applicationElement)
+            do {
+                let text = try selectedText(from: focusedElement)
+                let anchorRect = selectionAnchorRect(from: focusedElement)
+                return SelectedTextContext(text: text, anchorRect: anchorRect)
+            } catch {
+                let text = try readSelectionByTemporaryCopy()
+                let anchorRect = selectionAnchorRect(from: focusedElement)
+                return SelectedTextContext(text: text, anchorRect: anchorRect)
+            }
+        } catch {
+            let text = try readSelectionByTemporaryCopy()
+            return SelectedTextContext(text: text, anchorRect: mouseAnchorRect())
+        }
     }
 
     private func isAccessibilityTrusted(prompt: Bool) -> Bool {
@@ -92,14 +95,53 @@ struct SelectedTextReader {
             throw SelectedTextLookupError.focusedElementUnavailable
         }
 
-        let normalized = text
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
             throw SelectedTextLookupError.emptySelection
         }
 
         return normalized
+    }
+
+    private func readSelectionByTemporaryCopy() throws -> String {
+        let pasteboard = NSPasteboard.general
+        let snapshot = PasteboardSnapshot(pasteboard: pasteboard)
+        let previousChangeCount = pasteboard.changeCount
+
+        sendCommandC()
+
+        let deadline = Date().addingTimeInterval(0.45)
+        var copiedText: String?
+        while Date() < deadline {
+            if pasteboard.changeCount != previousChangeCount,
+               let text = pasteboard.string(forType: .string)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                copiedText = text
+                break
+            }
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+
+        snapshot.restore(to: pasteboard)
+
+        guard let copiedText else {
+            throw SelectedTextLookupError.focusedElementUnavailable
+        }
+
+        return copiedText
+    }
+
+    private func sendCommandC() {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+
+        let keyCode = CGKeyCode(kVK_ANSI_C)
+        let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
+        let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        keyDown?.flags = .maskCommand
+        keyUp?.flags = .maskCommand
+        keyDown?.post(tap: .cghidEventTap)
+        keyUp?.post(tap: .cghidEventTap)
     }
 
     private func selectionAnchorRect(from element: AXUIElement) -> CGRect {
@@ -236,1188 +278,1398 @@ struct SelectedTextReader {
     }
 }
 
-private enum SelectionLookupSummaryState {
-    case idle
-    case loading
-    case loaded(MeaningLookupSummary)
-    case failed(MeaningLookupFailure)
-}
-
-private enum MeaningSummarySource: String {
-    case ai = "AI"
-    case translate = "TRANSLATE"
-    case snippet = "SNIPPET"
-
-    init(rawValue: String) {
-        switch rawValue.uppercased() {
-        case Self.translate.rawValue:
-            self = .translate
-        case Self.snippet.rawValue:
-            self = .snippet
-        default:
-            self = .ai
-        }
+private struct PasteboardSnapshot {
+    private struct Item {
+        let valuesByType: [(NSPasteboard.PasteboardType, Data)]
     }
 
-    var footerLabel: String {
-        switch self {
-        case .ai:
-            return "Google AI overview"
-        case .translate:
-            return "Google translation"
-        case .snippet:
-            return "Google meaning snippet"
+    private let items: [Item]
+
+    init(pasteboard: NSPasteboard) {
+        items = pasteboard.pasteboardItems?.map { pasteboardItem in
+            let values = pasteboardItem.types.compactMap { type -> (NSPasteboard.PasteboardType, Data)? in
+                guard let data = pasteboardItem.data(forType: type) else { return nil }
+                return (type, data)
+            }
+            return Item(valuesByType: values)
+        } ?? []
+    }
+
+    func restore(to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+
+        let restoredItems = items.map { item in
+            let pasteboardItem = NSPasteboardItem()
+            for (type, data) in item.valuesByType {
+                pasteboardItem.setData(data, forType: type)
+            }
+            return pasteboardItem
+        }
+
+        if !restoredItems.isEmpty {
+            pasteboard.writeObjects(restoredItems)
         }
     }
 }
 
-private struct MeaningLookupSummary {
+private struct LocalLLMConfiguration {
+    let configuredBaseURL: String
+    let modelPath: String
+    let modelBookmarkData: Data?
+    let autoStartEnabled: Bool
+    let idleTimeoutSeconds: Int
+
+    @MainActor
+    init(settings: AppSettings) {
+        configuredBaseURL = settings.localLLMBaseURL
+        modelPath = settings.localLLMModelPath
+        modelBookmarkData = settings.localLLMModelBookmarkData
+        autoStartEnabled = settings.localLLMAutoStartEnabled
+        idleTimeoutSeconds = settings.localLLMIdleTimeoutSeconds
+    }
+}
+
+private struct LocalLLMEndpoint {
+    let baseURL: URL
+    let model: String
+    let isOwnedByApp: Bool
+}
+
+private struct LocalTranslationResult {
     let text: String
-    let source: MeaningSummarySource
+    let modelLabel: String
 }
 
-private struct MeaningLookupFailure {
-    let message: String
-    let showsGoogleSetupAction: Bool
+private typealias TranslationPartialHandler = @MainActor @Sendable (String) -> Void
+
+private struct LocalLLMSupervisorResult {
+    let baseURL: URL
+    let model: String
+}
+
+private enum LocalLLMError: LocalizedError {
+    case noRunningServer
+    case modelPathMissing(String)
+    case autoStartDisabled
+    case startupCommandUnavailable(String)
+    case startupAlreadyInProgress
+    case startupTimedOut
+    case serverReturnedEmptyResponse
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .noRunningServer:
+            return "No running local LLM server was found."
+        case .modelPathMissing(let path):
+            return "The configured model path was not found: \(path)"
+        case .autoStartDisabled:
+            return "No running local LLM server was found, and on-demand startup is disabled."
+        case .startupCommandUnavailable(let detail):
+            return "Local MLX server could not start. \(detail)"
+        case .startupAlreadyInProgress:
+            return "Another MacClipboard instance is already starting the local LLM."
+        case .startupTimedOut:
+            return "The local LLM did not become ready before the startup timeout."
+        case .serverReturnedEmptyResponse:
+            return "The local LLM returned an empty translation."
+        case .invalidResponse:
+            return "The local LLM server returned an unexpected response."
+        }
+    }
 }
 
 @MainActor
-private final class GoogleAISessionStore {
-    static let shared = GoogleAISessionStore()
+private final class LocalLLMRuntimeManager {
+    static let shared = LocalLLMRuntimeManager()
 
-    private let processPool = WKProcessPool()
-    private let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    private let appManagedPort = 11435
+    private let startupTimeoutSeconds = 180
+    private let runtimeDirectoryName = "LocalLLMRuntime"
+    private let runtimeName = "com.yamadatarou.local-llm-server"
+    private let session: URLSession
 
-    private init() {}
+    private var cachedEndpoint: LocalLLMEndpoint?
+    private var startupTask: Task<LocalLLMEndpoint, Error>?
+    private var scopedModelURL: URL?
+    private var isAccessingScopedModel = false
 
-    func makeConfiguration() -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
-        configuration.processPool = processPool
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        return configuration
+    private init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 12
+        self.session = URLSession(configuration: configuration)
     }
 
-    func configure(_ webView: WKWebView) {
-        webView.customUserAgent = userAgent
+    func translate(
+        text: String,
+        settings: AppSettings,
+        onPartialTranslation: TranslationPartialHandler? = nil
+    ) async throws -> LocalTranslationResult {
+        let configuration = LocalLLMConfiguration(settings: settings)
+
+        let endpoint = try await ensureEndpoint(configuration: configuration)
+        touchSharedActivity()
+        defer { touchSharedActivity() }
+
+        let translatedText = try await LocalLLMClient(session: session, endpoint: endpoint).translate(
+            text: text,
+            onPartialTranslation: onPartialTranslation
+        )
+
+        return LocalTranslationResult(text: translatedText, modelLabel: endpoint.model)
     }
 
-    func makeAIModeURL() -> URL? {
-        var components = URLComponents(string: "https://www.google.com/ai")
-        components?.queryItems = [
-            URLQueryItem(name: "hl", value: "ja")
+    func shutdownOwnedServerNow() {
+        Task {
+            try? await runSupervisor(arguments: ["stop"], timeout: 10)
+        }
+    }
+
+    private func ensureEndpoint(configuration: LocalLLMConfiguration) async throws -> LocalLLMEndpoint {
+        if let cachedEndpoint,
+           let healthy = try? await discoverEndpoint(at: cachedEndpoint.baseURL, isOwnedByApp: cachedEndpoint.isOwnedByApp),
+           healthy.model == cachedEndpoint.model {
+            return cachedEndpoint
+        }
+
+        cachedEndpoint = nil
+
+        for baseURL in candidateBaseURLs(configuration: configuration) {
+            if let endpoint = try? await discoverEndpoint(at: baseURL, isOwnedByApp: false) {
+                cachedEndpoint = endpoint
+                return endpoint
+            }
+        }
+
+        guard configuration.autoStartEnabled else {
+            throw LocalLLMError.autoStartDisabled
+        }
+
+        if let startupTask {
+            return try await startupTask.value
+        }
+
+        let task = Task { @MainActor in
+            try await self.startOwnedServer(configuration: configuration)
+        }
+        startupTask = task
+
+        do {
+            let endpoint = try await task.value
+            startupTask = nil
+            cachedEndpoint = endpoint
+            return endpoint
+        } catch {
+            startupTask = nil
+            stopOwnedServer()
+            throw error
+        }
+    }
+
+    private func startOwnedServer(configuration: LocalLLMConfiguration) async throws -> LocalLLMEndpoint {
+        let managedURL = managedBaseURL()
+        if let endpoint = try? await discoverEndpoint(at: managedURL, isOwnedByApp: false) {
+            return endpoint
+        }
+
+        let modelURL = try beginModelAccess(configuration: configuration)
+        guard FileManager.default.fileExists(atPath: modelURL.path) else {
+            throw LocalLLMError.modelPathMissing(modelURL.path)
+        }
+
+        let supervisorResult = try await ensureSupervisorStarted(
+            modelPath: modelURL.path,
+            idleTimeoutSeconds: configuration.idleTimeoutSeconds
+        )
+        if let endpoint = try? await discoverEndpoint(at: supervisorResult.baseURL, isOwnedByApp: true),
+           endpoint.model == supervisorResult.model {
+            return endpoint
+        }
+
+        return LocalLLMEndpoint(
+            baseURL: supervisorResult.baseURL,
+            model: supervisorResult.model,
+            isOwnedByApp: true
+        )
+    }
+
+    private func ensureSupervisorStarted(modelPath: String, idleTimeoutSeconds: Int) async throws -> LocalLLMSupervisorResult {
+        let supervisorURL = try supervisorExecutableURL()
+        let output = try await runSupervisor(
+            executableURL: URL(fileURLWithPath: venvPythonPath()),
+            arguments: [
+                supervisorURL.path,
+                "ensure",
+                "--model",
+                modelPath,
+                "--python",
+                venvPythonPath(),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "\(appManagedPort)",
+                "--startup-timeout",
+                "\(startupTimeoutSeconds)",
+                "--idle-seconds",
+                "\(max(60, idleTimeoutSeconds))"
+            ],
+            timeout: TimeInterval(startupTimeoutSeconds + 10)
+        )
+        return try Self.decodeSupervisorResult(output)
+    }
+
+    private func supervisorExecutableURL() throws -> URL {
+        let candidates = [
+            ProcessInfo.processInfo.environment["MACCLIPBOARD_LLM_SUPERVISOR"].map(URL.init(fileURLWithPath:)),
+            Bundle.main.url(forResource: "local-llm-supervisor", withExtension: nil)
+        ].compactMap { $0 }
+
+        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            throw LocalLLMError.startupCommandUnavailable(
+                "Supervisor script was not found. Bundle local-llm-supervisor or set MACCLIPBOARD_LLM_SUPERVISOR."
+            )
+        }
+        return url
+    }
+
+    private func runSupervisor(arguments: [String], timeout: TimeInterval) async throws -> Data {
+        let supervisorURL = try supervisorExecutableURL()
+        return try await runSupervisor(
+            executableURL: URL(fileURLWithPath: venvPythonPath()),
+            arguments: [supervisorURL.path] + arguments,
+            timeout: timeout
+        )
+    }
+
+    private func runSupervisor(executableURL: URL, arguments: [String], timeout: TimeInterval) async throws -> Data {
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        process.environment = supervisorEnvironment()
+
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+
+        do {
+            try process.run()
+        } catch {
+            throw LocalLLMError.startupCommandUnavailable(
+                "Failed to run \(executableURL.path): \(error.localizedDescription)"
+            )
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        if process.isRunning {
+            process.terminate()
+            throw LocalLLMError.startupCommandUnavailable(
+                "Supervisor timed out after \(Int(timeout)) seconds."
+            )
+        }
+
+        let output = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        guard process.terminationStatus == 0 else {
+            let message = String(data: errorData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw LocalLLMError.startupCommandUnavailable(
+                message?.isEmpty == false ? message! : "Supervisor exited with status \(process.terminationStatus)."
+            )
+        }
+
+        return output
+    }
+
+    private func supervisorEnvironment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        let venvBinPath = URL(fileURLWithPath: venvPythonPath()).deletingLastPathComponent().path
+        let runtimeDirectory = localLLMRuntimeDirectory()
+        let pathEntries = [
+            venvBinPath,
+            "/usr/local/bin",
+            "/opt/homebrew/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
         ]
-        return components?.url
+        environment["PATH"] = pathEntries.joined(separator: ":")
+        environment["PYTHONUNBUFFERED"] = "1"
+        environment["MACCLIPBOARD_LLM_RUNTIME_DIR"] = runtimeDirectory.path
+        environment["TMPDIR"] = runtimeDirectory.path
+        return environment
+    }
+
+    private func venvPythonPath() -> String {
+        if let configured = ProcessInfo.processInfo.environment["MACCLIPBOARD_LLM_PYTHON"],
+           FileManager.default.isExecutableFile(atPath: configured) {
+            return configured
+        }
+
+        let candidates = [
+            "/usr/local/bin/python3",
+            "/opt/homebrew/bin/python3",
+            "/usr/bin/python3"
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/python3"
+    }
+
+    private static func decodeSupervisorResult(_ data: Data) throws -> LocalLLMSupervisorResult {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawBaseURL = root["base_url"] as? String,
+              let baseURL = URL(string: rawBaseURL),
+              let model = root["model"] as? String,
+              !model.isEmpty else {
+            throw LocalLLMError.invalidResponse
+        }
+
+        return LocalLLMSupervisorResult(baseURL: baseURL, model: model)
+    }
+
+    private func touchSharedActivity() {
+        let value = "\(Int(Date().timeIntervalSince1970 * 1000))"
+        let activityURL = localLLMRuntimeDirectory().appendingPathComponent("\(runtimeName).activity")
+        try? FileManager.default.createDirectory(
+            at: activityURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? value.write(to: activityURL, atomically: true, encoding: .utf8)
+    }
+
+    private func localLLMRuntimeDirectory() -> URL {
+        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return baseURL
+            .appendingPathComponent("MacClipboard", isDirectory: true)
+            .appendingPathComponent(runtimeDirectoryName, isDirectory: true)
+    }
+
+    private func discoverEndpoint(at baseURL: URL, isOwnedByApp: Bool) async throws -> LocalLLMEndpoint {
+        var request = URLRequest(url: baseURL.appendingPathComponent("models"))
+        request.httpMethod = "GET"
+
+        let (data, response) = try await session.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse,
+              (200..<300).contains(httpResponse.statusCode) else {
+            throw LocalLLMError.noRunningServer
+        }
+
+        let modelIDs = try Self.modelIDs(from: data)
+        guard let model = modelIDs.first else {
+            throw LocalLLMError.invalidResponse
+        }
+
+        return LocalLLMEndpoint(
+            baseURL: baseURL,
+            model: model,
+            isOwnedByApp: isOwnedByApp
+        )
+    }
+
+    private static func modelIDs(from data: Data) throws -> [String] {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LocalLLMError.invalidResponse
+        }
+
+        if let data = root["data"] as? [[String: Any]] {
+            return prioritizeLocalModelIDs(data.compactMap { $0["id"] as? String })
+        }
+
+        if let models = root["models"] as? [[String: Any]] {
+            return prioritizeLocalModelIDs(
+                models.compactMap { ($0["name"] as? String) ?? ($0["model"] as? String) }
+            )
+        }
+
+        throw LocalLLMError.invalidResponse
+    }
+
+    private static func prioritizeLocalModelIDs(_ rawIDs: [String]) -> [String] {
+        let ids = rawIDs.filter { !$0.isEmpty }
+        return ids.sorted { left, right in
+            let leftIsLocal = FileManager.default.fileExists(atPath: left)
+            let rightIsLocal = FileManager.default.fileExists(atPath: right)
+            if leftIsLocal != rightIsLocal {
+                return leftIsLocal
+            }
+            return false
+        }
+    }
+
+    private func candidateBaseURLs(configuration: LocalLLMConfiguration) -> [URL] {
+        var urls: [URL] = []
+
+        if let configured = Self.normalizedBaseURL(configuration.configuredBaseURL) {
+            urls.append(configured)
+        }
+
+        urls.append(contentsOf: [
+            managedBaseURL(),
+            URL(string: "http://127.0.0.1:1234/v1")!,
+            URL(string: "http://127.0.0.1:8080/v1")!,
+            URL(string: "http://127.0.0.1:11434/v1")!
+        ])
+
+        var seen = Set<String>()
+        return urls.filter { url in
+            let key = url.absoluteString
+            guard !seen.contains(key) else { return false }
+            seen.insert(key)
+            return true
+        }
+    }
+
+    private static func normalizedBaseURL(_ rawValue: String) -> URL? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let withScheme = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+        guard var components = URLComponents(string: withScheme) else { return nil }
+
+        let path = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path.isEmpty {
+            components.path = "/v1"
+        }
+
+        return components.url
+    }
+
+    private func managedBaseURL() -> URL {
+        URL(string: "http://127.0.0.1:\(appManagedPort)/v1")!
+    }
+
+    private func beginModelAccess(configuration: LocalLLMConfiguration) throws -> URL {
+        if let bookmarkData = configuration.modelBookmarkData {
+            var isStale = false
+            let url = try URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            if url.startAccessingSecurityScopedResource() {
+                scopedModelURL = url
+                isAccessingScopedModel = true
+            }
+            return url
+        }
+
+        return URL(fileURLWithPath: configuration.modelPath)
+    }
+
+    private func stopOwnedServer() {
+        cachedEndpoint = nil
+
+        if isAccessingScopedModel {
+            scopedModelURL?.stopAccessingSecurityScopedResource()
+        }
+        scopedModelURL = nil
+        isAccessingScopedModel = false
     }
 }
 
-@MainActor
-private final class GoogleMeaningSummaryExtractor: NSObject, WKNavigationDelegate {
-    private let sessionStore = GoogleAISessionStore.shared
-    private var webView: WKWebView?
-    private var continuation: CheckedContinuation<MeaningLookupSummary, Error>?
-    private var timeoutTask: Task<Void, Never>?
-    private var currentQuery: String?
-    private var hasSubmittedPrompt = false
+private struct LocalLLMClient {
+    let session: URLSession
+    let endpoint: LocalLLMEndpoint
 
-    static func makeSearchURL(for text: String) -> URL? {
-        let queryText = String(text.prefix(180)).trimmingCharacters(in: .whitespacesAndNewlines)
-        if shouldUseTranslation(for: queryText) {
-            return makeTranslationURL(for: queryText)
+    func translate(text: String, onPartialTranslation: TranslationPartialHandler? = nil) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SelectedTextLookupError.emptySelection
         }
 
-        var components = URLComponents(string: "https://www.google.com/search")
-        components?.queryItems = [
-            URLQueryItem(name: "q", value: "\(queryText)"),
-            URLQueryItem(name: "hl", value: "ja")
-        ]
-        return components?.url
-    }
+        let expectsJapanese = Self.shouldTranslateToJapanese(trimmed)
 
-    private static func makeTranslationURL(for text: String) -> URL? {
-        var components = URLComponents(string: "https://translate.google.com/")
-        components?.queryItems = [
-            URLQueryItem(name: "sl", value: "en"),
-            URLQueryItem(name: "tl", value: "ja"),
-            URLQueryItem(name: "text", value: text),
-            URLQueryItem(name: "op", value: "translate")
-        ]
-        return components?.url
-    }
-
-    private static func shouldUseTranslation(for text: String) -> Bool {
-        guard !containsJapaneseText(text) else { return false }
-        return englishWordTokens(from: text).count >= 2
-    }
-
-    private static func englishWordTokens(from text: String) -> [String] {
-        text
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-            .filter { token in
-                token.count >= 2 && token.unicodeScalars.allSatisfy { scalar in
-                    CharacterSet.letters.contains(scalar) && scalar.isASCII
-                }
+        let completionRequest = try makeRequest(path: "completions", body: completionRequestBody(for: trimmed, expectsJapanese: expectsJapanese))
+        var completionError: Error?
+        do {
+            if let content = try await translatedContent(
+                from: completionRequest,
+                sourceText: trimmed,
+                expectsJapanese: expectsJapanese,
+                onPartialTranslation: onPartialTranslation
+            ) {
+                return content
             }
-    }
-
-    func fetchSummary(for text: String) async throws -> MeaningLookupSummary {
-        guard let url = sessionStore.makeAIModeURL() else {
-            throw SelectedTextLookupError.invalidSearchURL
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            completionError = error
         }
 
-        cancelPending(with: CancellationError())
-        currentQuery = text
-        hasSubmittedPrompt = false
-
-        let webView = WKWebView(frame: .zero, configuration: sessionStore.makeConfiguration())
-        webView.navigationDelegate = self
-        sessionStore.configure(webView)
-        self.webView = webView
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 30
-        request.setValue("ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7", forHTTPHeaderField: "Accept-Language")
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                self.continuation = continuation
-                webView.load(request)
-                self.timeoutTask = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(25))
-                    await MainActor.run {
-                        self?.failIfPending(SelectedTextLookupError.summaryUnavailable)
-                    }
-                }
+        let chatRequest = try makeRequest(path: "chat/completions", body: chatRequestBody(for: trimmed, expectsJapanese: expectsJapanese))
+        var chatError: Error?
+        do {
+            if let content = try await translatedContent(
+                from: chatRequest,
+                sourceText: trimmed,
+                expectsJapanese: expectsJapanese,
+                onPartialTranslation: onPartialTranslation
+            ) {
+                return content
             }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelPending(with: CancellationError())
-            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            chatError = error
         }
+
+        throw completionError ?? chatError ?? LocalLLMError.invalidResponse
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if hasSubmittedPrompt {
-            attemptExtraction(retryCount: 0)
-        } else {
-            attemptPromptSubmission(retryCount: 0)
-        }
+    private func makeRequest(path: String, body: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: endpoint.baseURL.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        failIfPending(error)
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        failIfPending(error)
-    }
-
-    private func attemptPromptSubmission(retryCount: Int) {
-        guard continuation != nil, let webView, let currentQuery else { return }
-
-        webView.evaluateJavaScript(Self.makePromptSubmissionScript(for: currentQuery)) { [weak self] result, _ in
-            guard let self else { return }
-
-            let outcome = (result as? String) ?? ""
-            switch outcome {
-            case "SUBMITTED":
-                self.hasSubmittedPrompt = true
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(900))
-                    self?.attemptExtraction(retryCount: 0)
-                }
-            case "SETUP_REQUIRED", "LOGIN_REQUIRED":
-                self.failIfPending(SelectedTextLookupError.googleAISessionSetupRequired)
-            default:
-                guard retryCount < 12 else {
-                    self.failIfPending(SelectedTextLookupError.googleAISessionSetupRequired)
-                    return
-                }
-
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(450))
-                    self?.attemptPromptSubmission(retryCount: retryCount + 1)
-                }
-            }
-        }
-    }
-
-    private func attemptExtraction(retryCount: Int) {
-        guard continuation != nil, let webView else { return }
-
-        webView.evaluateJavaScript(Self.summaryExtractionScript) { [weak self] result, _ in
-            guard let self else { return }
-
-            if let summary = result as? String,
-               let sanitizedSummary = Self.sanitizeExtractedSummary(summary, query: self.currentQuery) {
-                self.finish(with: sanitizedSummary)
-                return
-            }
-
-            webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { [weak self] result, _ in
-                guard let self else { return }
-
-                if let plainText = result as? String,
-                   let summary = Self.extractSummary(from: plainText, query: self.currentQuery) {
-                    self.finish(with: summary)
-                    return
-                }
-
-                guard retryCount < 24 else {
-                    self.failIfPending(SelectedTextLookupError.summaryUnavailable)
-                    return
-                }
-
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(500))
-                    self?.attemptExtraction(retryCount: retryCount + 1)
-                }
-            }
-        }
-    }
-
-    private static func makePromptSubmissionScript(for query: String) -> String {
-        let queryLiteral = javaScriptStringLiteral(query)
-        return #"""
-        (() => {
-          const query = __QUERY__;
-          const normalize = (value) => (value || '')
-            .replace(/\u00a0/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-          const isVisible = (element) => {
-            if (!(element instanceof HTMLElement)) return false;
-            const style = window.getComputedStyle(element);
-            return style.display !== 'none' && style.visibility !== 'hidden';
-          };
-
-          const bodyText = normalize(document.body?.innerText || '').toLowerCase();
-          if (
-            bodyText.includes('search labs') ||
-            bodyText.includes('sign in') ||
-            bodyText.includes('ログイン') ||
-            bodyText.includes('ai mode is not available') ||
-            bodyText.includes('ai モードはご利用いただけません')
-          ) {
-            return 'SETUP_REQUIRED';
-          }
-
-          const inputs = Array.from(document.querySelectorAll('textarea, input[type="text"], div[contenteditable="true"]'))
-            .filter((element) => isVisible(element));
-          const input = inputs.find((element) => {
-            const hint = normalize(
-              element.getAttribute('aria-label') ||
-              element.getAttribute('placeholder') ||
-              element.getAttribute('title') ||
-              element.innerText
-            ).toLowerCase();
-            return (
-              hint.includes('ask') ||
-              hint.includes('search') ||
-              hint.includes('質問') ||
-              hint.includes('聞') ||
-              hint.includes('入力')
-            );
-          }) || inputs[0];
-
-          if (!input) {
-            return 'INPUT_NOT_FOUND';
-          }
-
-          input.focus();
-          if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
-            input.value = query;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-          } else {
-            input.textContent = query;
-            input.dispatchEvent(new InputEvent('input', { bubbles: true, data: query, inputType: 'insertText' }));
-          }
-
-          const buttons = Array.from(document.querySelectorAll('button,[role="button"]'))
-            .filter((element) => isVisible(element));
-          const submitButton = buttons.find((element) => {
-            const label = normalize(
-              element.getAttribute('aria-label') ||
-              element.getAttribute('title') ||
-              element.innerText
-            ).toLowerCase();
-            return (
-              label.includes('submit') ||
-              label.includes('send') ||
-              label.includes('ask') ||
-              label.includes('検索') ||
-              label.includes('送信')
-            );
-          });
-
-          if (submitButton) {
-            submitButton.click();
-            return 'SUBMITTED';
-          }
-
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', which: 13, keyCode: 13, bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', which: 13, keyCode: 13, bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', which: 13, keyCode: 13, bubbles: true }));
-          return 'SUBMITTED';
-        })();
-        """#
-        .replacingOccurrences(of: "__QUERY__", with: queryLiteral)
-    }
-
-    private static let summaryExtractionScript = #"""
-    (() => {
-      const normalize = (value) => (value || '')
-        .replace(/\u00a0/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      const isVisible = (element) => {
-        if (!(element instanceof HTMLElement)) return false;
-        const style = window.getComputedStyle(element);
-        return style.display !== 'none' && style.visibility !== 'hidden';
-      };
-
-      const includesBadFragment = (text) => {
-        const normalized = normalize(text).toLowerCase();
-        if (!normalized) return true;
-        return [
-          'ページの操作',
-          'フッター',
-          'footer',
-          'フィルタとトピック',
-          'filters and topics',
-          'ユーザー補助',
-          'アクセシビリティ',
-          'メイン コンテンツに移動',
-          'ログイン',
-          '検索設定',
-          'プライバシー',
-          '利用規約',
-          '広告'
-        ].some((fragment) => normalized.includes(fragment.toLowerCase()));
-      };
-
-      const markers = new Set(['AI による概要', 'AI Overview']);
-      const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,div,span'))
-        .filter((element) => markers.has(normalize(element.innerText)));
-
-      const collectFromContainer = (heading, container) => {
-        const candidates = [];
-        const elements = Array.from(container.querySelectorAll('div,span,p,li'));
-
-        for (const element of elements) {
-          if (!(element instanceof HTMLElement) || !isVisible(element)) continue;
-          if (element === heading || heading.contains(element)) continue;
-          if (element.closest('a,button,nav,footer,header,[role="button"]')) continue;
-
-          const relation = heading.compareDocumentPosition(element);
-          if (relation & Node.DOCUMENT_POSITION_PRECEDING) continue;
-
-          const text = normalize(element.innerText);
-          if (text.length < 40 || includesBadFragment(text)) continue;
-
-          candidates.push(text);
-          const joined = normalize(candidates.join(' '));
-          if (joined.length >= 320 || candidates.length >= 3) {
-            return joined;
-          }
-        }
-
-        return normalize(candidates.join(' '));
-      };
-
-      const dedupe = (items) => items.filter((value, index, array) => value && array.indexOf(value) === index);
-
-      const queryTokens = normalize(document.title)
-        .toLowerCase()
-        .split(/[^\\p{L}\\p{N}]+/u)
-        .filter((token) => token.length >= 2);
-
-      const looksLikeQueryOnly = (text) => {
-        const lowered = normalize(text).toLowerCase();
-        return queryTokens.length > 0 && (
-          lowered === queryTokens.join(' ') ||
-          lowered.endsWith(' 意味') ||
-          lowered.endsWith(' meaning')
-        );
-      };
-
-      const collectAIModeContent = (container) => {
-        if (!(container instanceof HTMLElement) || !isVisible(container)) return '';
-
-        const blocks = [];
-        const elements = Array.from(container.querySelectorAll('h1,h2,h3,h4,p,li,tr,dt,dd'));
-
-        for (const element of elements) {
-          if (!(element instanceof HTMLElement) || !isVisible(element)) continue;
-          if (element.closest('nav,footer,header,button,[role="button"],form,aside')) continue;
-
-          const text = normalize(element.innerText);
-          if (text.length < 16 || includesBadFragment(text) || looksLikeQueryOnly(text)) continue;
-          if (blocks.some((existing) => existing === text || existing.includes(text) || text.includes(existing))) continue;
-
-          blocks.push(text);
-          const joined = normalize(blocks.join('\n'));
-          if (joined.length >= 1400 || blocks.length >= 14) {
-            return joined;
-          }
-        }
-
-        return normalize(blocks.join('\n'));
-      };
-
-      const aiModeSelectors = [
-        'main',
-        'article',
-        '[role="main"]',
-        '[data-attrid="title"]'
-      ];
-      for (const selector of aiModeSelectors) {
-        const containers = selector === '[data-attrid="title"]'
-          ? Array.from(document.querySelectorAll(selector)).map((node) => node.closest('main,article,[role="main"],section,div')).filter(Boolean)
-          : Array.from(document.querySelectorAll(selector));
-
-        for (const container of dedupe(containers)) {
-          const summary = collectAIModeContent(container);
-          const loweredSummary = summary.toLowerCase();
-          const hasQueryToken = queryTokens.length === 0 || queryTokens.some((token) => loweredSummary.includes(token));
-          const looksStructured = /\\d+[\\.．]/.test(summary) || summary.includes('とは') || summary.includes('分類');
-          if (summary.length >= 120 && hasQueryToken && looksStructured) {
-            return `AI::${summary}`;
-          }
-        }
-      }
-
-      for (const heading of headings) {
-        let container = heading.parentElement;
-        for (let depth = 0; depth < 6 && container; depth += 1, container = container.parentElement) {
-          if (!isVisible(container)) continue;
-          const summary = collectFromContainer(heading, container);
-          if (summary.length >= 40 && !includesBadFragment(summary)) {
-            return `AI::${summary}`;
-          }
-        }
-      }
-
-      const translationTarget = normalize(document.querySelector('#tw-target-text')?.innerText);
-      if (translationTarget && translationTarget !== '翻訳') {
-        const bilingual = Array.from(document.querySelectorAll('.tw-bilingual-entry'))
-          .map((element) => normalize(element.innerText))
-          .filter((text) => text && text !== translationTarget && text.length <= 80)
-          .slice(0, 3);
-
-        const combined = [translationTarget, ...bilingual].filter((value, index, array) => array.indexOf(value) === index);
-        if (combined.length > 0) {
-          return `TRANSLATE::${combined.join(' / ')}`;
-        }
-      }
-
-      const snippetSelectorGroups = [
-        {
-          selectors: [
-            '[data-dobid="dfn"]',
-            '[data-attrid="wa:/description"]',
-            '[data-dic] [jsname="pcRaIe"]'
-          ],
-          minimumLength: 8
-        },
-        {
-          selectors: ['.VwiC3b', '.yXK7lf', '.aCOpRe'],
-          minimumLength: 20
-        }
-      ];
-      for (const group of snippetSelectorGroups) {
-        const candidate = group.selectors
-          .flatMap((selector) => Array.from(document.querySelectorAll(selector)))
-          .map((element) => normalize(element.innerText))
-          .find((text) => text.length >= group.minimumLength && !includesBadFragment(text));
-        if (candidate) {
-          return `SNIPPET::${candidate}`;
-        }
-      }
-
-      return '';
-    })();
-    """#
-
-    private func finish(with summary: MeaningLookupSummary) {
-        let continuation = continuation
-        cleanup()
-        continuation?.resume(returning: summary)
-    }
-
-    private func failIfPending(_ error: Error) {
-        guard continuation != nil else { return }
-        let continuation = continuation
-        cleanup()
-        continuation?.resume(throwing: error)
-    }
-
-    private func cancelPending(with error: Error) {
-        guard continuation != nil else {
-            cleanup()
-            return
-        }
-        let continuation = continuation
-        cleanup()
-        continuation?.resume(throwing: error)
-    }
-
-    private func cleanup() {
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        webView?.stopLoading()
-        webView?.navigationDelegate = nil
-        webView = nil
-        currentQuery = nil
-        hasSubmittedPrompt = false
-        continuation = nil
-    }
-
-    private static func sanitizeExtractedSummary(_ summary: String, query: String?) -> MeaningLookupSummary? {
-        let parts = summary.split(separator: "::", maxSplits: 1).map(String.init)
-        let source = MeaningSummarySource(rawValue: parts.count == 2 ? parts[0] : "AI")
-        let payload = parts.count == 2 ? parts[1] : summary
-        let normalized = normalizeLine(payload)
-
-        guard isLikelySummary(normalized, query: query, source: source) else {
+    private func translatedContent(
+        from request: URLRequest,
+        sourceText: String,
+        expectsJapanese: Bool,
+        onPartialTranslation: TranslationPartialHandler?
+    ) async throws -> String? {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let httpResponse = response as? HTTPURLResponse,
+              (200..<300).contains(httpResponse.statusCode) else {
             return nil
         }
-        return MeaningLookupSummary(text: normalized, source: source)
-    }
 
-    private static func extractSummary(from plainText: String, query: String?) -> MeaningLookupSummary? {
-        let lines = plainText
-            .replacingOccurrences(of: "\u{00A0}", with: " ")
-            .components(separatedBy: .newlines)
-            .map(Self.normalizeLine(_:))
-            .filter { !$0.isEmpty }
+        var rawContent = ""
+        var lastEmittedContent = ""
+        var fallbackLines: [String] = []
 
-        if let markerIndex = lines.firstIndex(where: isSummaryMarker(_:)) {
-            var collected: [String] = []
-            for line in lines.dropFirst(markerIndex + 1) {
-                if isStopLine(line) {
-                    if !collected.isEmpty {
-                        break
-                    }
+        do {
+            for try await rawLine in bytes.lines {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !line.isEmpty else { continue }
+
+                guard let payload = Self.streamPayload(from: line) else {
+                    fallbackLines.append(line)
                     continue
                 }
 
-                collected.append(line)
-                let joined = collected.joined(separator: " ")
-                if joined.count >= 280 || collected.count >= 4 {
+                if payload == "[DONE]" {
+                    break
+                }
+
+                guard let data = payload.data(using: .utf8),
+                      let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    fallbackLines.append(payload)
+                    continue
+                }
+
+                let streamDone = Self.isStreamDone(root)
+                if let delta = Self.extractStreamDelta(from: root), !delta.isEmpty {
+                    rawContent.append(delta)
+                } else if let fullContent = try? Self.extractContent(from: data) {
+                    rawContent = fullContent
+                } else if streamDone {
+                    break
+                } else {
+                    continue
+                }
+
+                let partialContent = Self.normalizePartialTranslation(
+                    rawContent,
+                    sourceText: sourceText,
+                    expectsJapanese: expectsJapanese
+                )
+                if !partialContent.isEmpty && partialContent != lastEmittedContent {
+                    await onPartialTranslation?(partialContent)
+                    lastEmittedContent = partialContent
+                }
+
+                if streamDone {
                     break
                 }
             }
-
-            let summary = collected.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isLikelySummary(summary, query: query, source: .ai) else {
-                return nil
+        } catch {
+            if !lastEmittedContent.isEmpty {
+                return lastEmittedContent
             }
-
-            return MeaningLookupSummary(text: summary, source: .ai)
+            throw error
         }
 
-        return extractFallbackMeaning(from: lines, query: query)
+        if rawContent.isEmpty,
+           let fallbackContent = try? Self.extractFallbackContent(from: fallbackLines) {
+            rawContent = fallbackContent
+        }
+
+        if rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !lastEmittedContent.isEmpty {
+            return lastEmittedContent
+        }
+
+        guard !rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LocalLLMError.serverReturnedEmptyResponse
+        }
+
+        let content = Self.normalizeTranslation(rawContent, sourceText: sourceText, expectsJapanese: expectsJapanese)
+        if content.isEmpty, !lastEmittedContent.isEmpty {
+            return lastEmittedContent
+        }
+
+        guard !content.isEmpty else {
+            throw LocalLLMError.serverReturnedEmptyResponse
+        }
+
+        if content != lastEmittedContent {
+            await onPartialTranslation?(content)
+        }
+
+        return content
     }
 
-    private static func isLikelySummary(_ summary: String, query: String?, source: MeaningSummarySource) -> Bool {
-        let normalized = normalizeLine(summary)
-        switch source {
-        case .translate:
-            guard normalized.count >= 2 else { return false }
-        case .snippet:
-            guard normalized.count >= 8 else { return false }
-        case .ai:
-            guard normalized.count >= 40 else { return false }
+    private func chatRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
+        let targetLanguage = expectsJapanese ? "Japanese" : "English"
+        let singleTerm = Self.isSingleTerm(text)
+        return [
+            "model": endpoint.model,
+            "messages": [
+                [
+                    "role": "user",
+                    "content": """
+                    You are a precise translation engine. Return only the final \(targetLanguage) translation.
+                    Translate every part of the selected text faithfully without omitting, summarizing, or adding content.
+                    Preserve negation, comparison, causality, tense, modality, treatment choices, efficacy/inefficacy, ability/inability, interactions, and the most-likely-reason structure.
+                    Do not confuse drug efficacy with ability to use a drug.
+                    Keep the subject, predicate, object, and modifiers attached to the same concepts as in the source.
+                    For a single word or short term, return only the single best dictionary translation.
+                    Preserve paragraph breaks, list markers, numbering, symbols, URLs, code-like text, and technical terms.
+                    If a name, abbreviation, formula, or symbol should remain unchanged, copy it unchanged.
+                    Preserve existing target-language glosses in parentheses as-is. Do not add readings, furigana, or explanatory parentheses.
+                    Do not continue, repeat, explain, label, list alternatives, or quote the source text.
+
+                    Translate all of the following selected text into natural \(targetLanguage).
+                    Keep the same scope and structure as the source. Output only the translated text and stop immediately after it.
+
+                    \(text)
+                    """
+                ]
+            ],
+            "temperature": 0,
+            "max_tokens": Self.estimatedTranslationTokens(for: text),
+            "stop": Self.stopSequences(forSingleTerm: singleTerm),
+            "stream": true
+        ]
+    }
+
+    private func completionRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
+        let singleTerm = Self.isSingleTerm(text)
+
+        return [
+            "model": endpoint.model,
+            "prompt": completionPrompt(for: text, expectsJapanese: expectsJapanese),
+            "temperature": 0,
+            "max_tokens": Self.estimatedTranslationTokens(for: text),
+            "stop": Self.stopSequences(forSingleTerm: singleTerm),
+            "stream": true
+        ]
+    }
+
+    private func completionPrompt(for text: String, expectsJapanese: Bool) -> String {
+        let sourceLanguage = expectsJapanese ? "English" : "Japanese"
+        let targetLanguage = expectsJapanese ? "Japanese" : "English"
+        let sourceLanguageCode = expectsJapanese ? "en" : "ja"
+        let targetLanguageCode = expectsJapanese ? "ja" : "en"
+
+        return """
+        <bos><start_of_turn>user
+        You are a professional \(sourceLanguage) (\(sourceLanguageCode)) to \(targetLanguage) (\(targetLanguageCode)) translator. Your goal is to accurately convey the meaning and nuances of the original \(sourceLanguage) text while adhering to \(targetLanguage) grammar, vocabulary, and cultural sensitivities.
+        Translate every part of the selected text faithfully without omitting, summarizing, or adding content.
+        Preserve negation, comparison, causality, tense, modality, treatment choices, efficacy/inefficacy, ability/inability, interactions, and the most-likely-reason structure.
+        Do not confuse drug efficacy with ability to use a drug.
+        Keep the subject, predicate, object, and modifiers attached to the same concepts as in the source.
+        Preserve paragraph breaks, list markers, numbering, symbols, URLs, code-like text, and technical terms.
+        If a name, abbreviation, formula, or symbol should remain unchanged, copy it unchanged.
+        Preserve existing target-language glosses in parentheses as-is. Do not add readings, furigana, or explanatory parentheses.
+        Produce only the \(targetLanguage) translation, without any additional explanations or commentary. Please translate the following \(sourceLanguage) text into \(targetLanguage):
+
+
+        \(text.trimmingCharacters(in: .whitespacesAndNewlines))<end_of_turn>
+        <start_of_turn>model
+        """
+    }
+
+    private static func estimatedTranslationTokens(for value: String) -> Int {
+        if isSingleTerm(value) {
+            return 32
         }
 
-        let lowered = normalized.lowercased()
-        let bannedFragments = [
-            "ページの操作",
-            "フッターのリンク",
-            "footer links",
-            "フィルタとトピック",
-            "filters and topics",
-            "ユーザー補助",
-            "アクセシビリティ",
-            "メイン コンテンツに移動",
-            "ログイン",
-            "検索設定",
-            "プライバシー",
-            "利用規約"
+        let wordCount = value
+            .split { character in
+                character.isWhitespace || character.isNewline
+            }
+            .count
+        let nonWhitespaceCharacterCount = value.unicodeScalars.filter { scalar in
+            !CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }.count
+        let wordBasedEstimate = Double(wordCount) * 3.2
+        let characterBasedEstimate = Double(nonWhitespaceCharacterCount) * 0.75
+        let sourceEstimate = max(wordBasedEstimate, characterBasedEstimate)
+        return min(4096, max(256, Int(ceil(sourceEstimate * 1.6)) + 128))
+    }
+
+    private static func stopSequences(forSingleTerm singleTerm: Bool) -> [String] {
+        var sequences = ["<end_of_turn>", "<eos>", "<pad>"]
+        if singleTerm {
+            sequences.append(contentsOf: [
+                "関連",
+                "Related"
+            ])
+        }
+        return sequences
+    }
+
+    private static func normalizeTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
+        var normalized = value
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        if let tokenRange = normalized.range(
+            of: #"<(?:end_of_turn|eos|pad)>[\s\S]*"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) {
+            normalized.removeSubrange(tokenRange)
+        }
+
+        normalized = normalized
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        normalized = sliceAfterTargetLabel(normalized, expectsJapanese: expectsJapanese)
+        normalized = removeOutputLabels(from: normalized)
+        if isSingleTerm(sourceText) {
+            normalized = firstSingleTermTranslation(from: normalized)
+        }
+
+        return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func normalizePartialTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
+        var normalized = value
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        if let tokenRange = normalized.range(
+            of: #"<(?:end_of_turn|eos|pad)>[\s\S]*"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) {
+            normalized.removeSubrange(tokenRange)
+        }
+
+        normalized = normalized
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        normalized = sliceAfterTargetLabel(normalized, expectsJapanese: expectsJapanese)
+        normalized = removeOutputLabels(from: normalized)
+        if isSingleTerm(sourceText) {
+            normalized = firstSingleTermTranslation(from: normalized)
+        }
+        return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func sliceAfterTargetLabel(_ value: String, expectsJapanese: Bool) -> String {
+        let targetLabels = expectsJapanese
+            ? ["Japanese:", "日本語:", "訳文:", "Translation:"]
+            : ["English:", "英語:", "Translation:"]
+        let sourceLabels = expectsJapanese
+            ? ["English:", "英語:", "Source:"]
+            : ["Japanese:", "日本語:", "Source:"]
+
+        var candidate = value
+        for label in targetLabels {
+            if let range = candidate.range(of: label, options: [.caseInsensitive, .backwards]) {
+                candidate = String(candidate[range.upperBound...])
+                break
+            }
+        }
+
+        for label in sourceLabels {
+            if let range = candidate.range(of: label, options: [.caseInsensitive]) {
+                candidate = String(candidate[..<range.lowerBound])
+            }
+        }
+
+        return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func removeOutputLabels(from value: String) -> String {
+        let labelLines: Set<String> = [
+            "japanese:",
+            "english:",
+            "translation:",
+            "source:",
+            "日本語:",
+            "英語:",
+            "訳文:"
         ]
-        if bannedFragments.contains(where: { lowered.contains($0.lowercased()) }) {
+
+        return value
+            .components(separatedBy: .newlines)
+            .filter { line in
+                !labelLines.contains(line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+            .joined(separator: "\n")
+    }
+
+    private static func isSingleTerm(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains(where: \.isNewline),
+              trimmed.count <= 48 else {
             return false
         }
 
-        if source == .ai, let query {
-            let queryTokens = query
-                .lowercased()
-                .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-                .map(String.init)
-                .filter { $0.count >= 4 }
-
-            if !queryTokens.isEmpty, !queryTokens.contains(where: lowered.contains) {
-                return false
-            }
+        let words = trimmed.split { character in
+            character.isWhitespace
         }
-
-        return true
+        return words.count <= 2
     }
 
-    private static func normalizeLine(_ line: String) -> String {
-        line
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func javaScriptStringLiteral(_ value: String) -> String {
-        let data = try? JSONSerialization.data(withJSONObject: [value], options: [])
-        guard let data,
-              let arrayLiteral = String(data: data, encoding: .utf8),
-              arrayLiteral.count >= 2 else {
-            return "\"\""
-        }
-        return String(arrayLiteral.dropFirst().dropLast())
-    }
-
-    private static func extractFallbackMeaning(from lines: [String], query: String?) -> MeaningLookupSummary? {
-        let anchorIndices: [Int]
-        if let query, !query.isEmpty {
-            let loweredQuery = query.lowercased()
-            anchorIndices = lines.enumerated()
-                .filter { $0.element.lowercased().contains(loweredQuery) }
-                .map(\.offset)
-        } else {
-            anchorIndices = []
+    private static func firstSingleTermTranslation(from value: String) -> String {
+        guard var line = value
+            .components(separatedBy: .newlines)
+            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty }) else {
+            return value
         }
 
-        let searchStarts = anchorIndices.isEmpty ? [0] : Array(anchorIndices.prefix(3))
-        for start in searchStarts {
-            let upperBound = min(lines.count, start + 12)
-            for line in lines[start..<upperBound] {
-                guard let candidate = classifyFallbackLine(line, query: query) else {
-                    continue
-                }
-                return candidate
-            }
-        }
-
-        return lines.compactMap { classifyFallbackLine($0, query: query) }.first
-    }
-
-    private static func classifyFallbackLine(_ line: String, query: String?) -> MeaningLookupSummary? {
-        let normalized = normalizeLine(line)
-        guard !normalized.isEmpty,
-              !isStopLine(normalized),
-              !looksLikeChrome(normalized),
-              !looksLikeQueryLine(normalized, query: query) else {
-            return nil
-        }
-
-        let containsJapanese = normalized.unicodeScalars.contains { scalar in
-            (0x3040...0x30FF).contains(scalar.value) ||
-            (0x4E00...0x9FFF).contains(scalar.value)
-        }
-
-        let lowered = normalized.lowercased()
-        let queryTokens = queryTokenCandidates(from: query)
-        let containsQueryToken = !queryTokens.isEmpty && queryTokens.contains(where: lowered.contains)
-        let hasDefinitionMarker =
-            normalized.contains("、") ||
-            normalized.contains("。") ||
-            normalized.contains("/") ||
-            normalized.contains("とは") ||
-            normalized.contains("を意味") ||
-            normalized.contains("のこと") ||
-            normalized.contains("の一種") ||
-            normalized.contains("を指")
-        let queryContainsJapanese = containsJapaneseText(query)
-        let looksLikeShortTranslation =
-            normalized.count <= 24 &&
-            !queryContainsJapanese &&
-            containsJapanese &&
-            !normalized.contains(" ")
-
-        let looksLikeMeaning = containsJapanese && (
-            hasDefinitionMarker ||
-            containsQueryToken ||
-            looksLikeShortTranslation
+        line = line.replacingOccurrences(
+            of: #"^\s*(?:[-*•]|\d+[\.)])\s*"#,
+            with: "",
+            options: .regularExpression
         )
-        guard looksLikeMeaning else {
-            return nil
+
+        let separators = ["、", "，", ",", "；", ";", "／", "/", " - ", " -- ", " -", " (", "（"]
+        for separator in separators {
+            if let range = line.range(of: separator) {
+                line = String(line[..<range.lowerBound])
+            }
         }
 
-        guard isLikelySummary(normalized, query: query, source: .snippet) else {
-            return nil
+        return line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func containsJapaneseText(_ value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            (0x3040...0x30FF).contains(Int(scalar.value)) ||
+                (0x3400...0x9FFF).contains(Int(scalar.value)) ||
+                (0xF900...0xFAFF).contains(Int(scalar.value))
         }
-        return MeaningLookupSummary(text: normalized, source: .snippet)
     }
 
-    private static func looksLikeChrome(_ line: String) -> Bool {
-        let lowered = line.lowercased()
-        let badFragments = [
-            "ページの操作",
-            "フッターのリンク",
-            "footer links",
-            "フィルタとトピック",
-            "filters and topics",
-            "ユーザー補助",
-            "アクセシビリティ",
-            "メイン コンテンツに移動",
-            "ログイン",
-            "検索設定",
-            "プライバシー",
-            "利用規約",
-            "http://",
-            "https://",
-            ".com",
-            ".jp"
-        ]
-        return badFragments.contains(where: { lowered.contains($0) })
-    }
+    private static func shouldTranslateToJapanese(_ value: String) -> Bool {
+        let japaneseCharacterCount = value.unicodeScalars.filter { scalar in
+            (0x3040...0x30FF).contains(Int(scalar.value)) ||
+                (0x3400...0x9FFF).contains(Int(scalar.value)) ||
+                (0xF900...0xFAFF).contains(Int(scalar.value))
+        }.count
+        let asciiLetterCount = value.unicodeScalars.filter { scalar in
+            (65...90).contains(Int(scalar.value)) || (97...122).contains(Int(scalar.value))
+        }.count
 
-    private static func looksLikeQueryLine(_ line: String, query: String?) -> Bool {
-        guard let query, !query.isEmpty else {
-            return line == "意味"
+        if asciiLetterCount == 0 {
+            return false
         }
-
-        let loweredLine = line.lowercased()
-        let loweredQuery = query.lowercased()
-        return loweredLine == loweredQuery || loweredLine == "\(loweredQuery)"
-    }
-
-    private static func isSummaryMarker(_ line: String) -> Bool {
-        let lowered = line.lowercased()
-        return lowered == "ai による概要" || lowered == "ai overview"
-    }
-
-    private static func isStopLine(_ line: String) -> Bool {
-        let exactStops: Set<String> = [
-            "さらに表示",
-            "さらに見る",
-            "もっと見る",
-            "関連する質問",
-            "ページの操作",
-            "フッターのリンク",
-            "フィルタとトピック",
-            "ユーザー補助のリンク",
-            "メイン コンテンツに移動",
-            "すべて",
-            "画像",
-            "動画",
-            "地図",
-            "ニュース",
-            "書籍",
-            "ショッピング"
-        ]
-        if exactStops.contains(line) {
+        if japaneseCharacterCount == 0 {
             return true
         }
-
-        let prefixStops = [
-            "提供",
-            "ソース",
-            "参照",
-            "フィードバック",
-            "広告"
-        ]
-        return prefixStops.contains { line.hasPrefix($0) }
+        return asciiLetterCount >= japaneseCharacterCount * 2
     }
 
-    private static func queryTokenCandidates(from query: String?) -> [String] {
-        guard let query else { return [] }
-        return query
-            .lowercased()
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-            .filter { $0.count >= 2 }
-    }
-
-    private static func containsJapaneseText(_ value: String?) -> Bool {
-        guard let value else { return false }
-        return value.unicodeScalars.contains { scalar in
-            (0x3040...0x30FF).contains(scalar.value) ||
-            (0x4E00...0x9FFF).contains(scalar.value)
+    private static func containsASCIILetter(_ value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            (65...90).contains(Int(scalar.value)) || (97...122).contains(Int(scalar.value))
         }
     }
+
+    private static func extractContent(from data: Data) throws -> String? {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw LocalLLMError.invalidResponse
+        }
+
+        if let choices = root["choices"] as? [[String: Any]],
+           let first = choices.first {
+            if let message = first["message"] as? [String: Any],
+               let content = message["content"] as? String {
+                return content
+            }
+            if let text = first["text"] as? String {
+                return text
+            }
+        }
+
+        if let response = root["response"] as? String {
+            return response
+        }
+
+        throw LocalLLMError.invalidResponse
+    }
+
+    private static func streamPayload(from line: String) -> String? {
+        if line.hasPrefix("data:") {
+            return String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if line.hasPrefix("{") {
+            return line
+        }
+        return nil
+    }
+
+    private static func isStreamDone(_ root: [String: Any]) -> Bool {
+        if let done = root["done"] as? Bool {
+            return done
+        }
+
+        if let choices = root["choices"] as? [[String: Any]],
+           let first = choices.first,
+           let finishReason = first["finish_reason"] {
+            return !(finishReason is NSNull)
+        }
+
+        return false
+    }
+
+    private static func extractStreamDelta(from root: [String: Any]) -> String? {
+        if let choices = root["choices"] as? [[String: Any]],
+           let first = choices.first {
+            if let delta = first["delta"] as? [String: Any],
+               let content = delta["content"] as? String {
+                return content
+            }
+            if let text = first["text"] as? String {
+                return text
+            }
+        }
+
+        if let response = root["response"] as? String {
+            return response
+        }
+
+        return nil
+    }
+
+    private static func extractFallbackContent(from lines: [String]) throws -> String? {
+        let rawValue = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawValue.isEmpty,
+              let data = rawValue.data(using: .utf8) else {
+            return nil
+        }
+        return try extractContent(from: data)
+    }
+}
+
+private enum TranslationPhase: Equatable {
+    case idle
+    case loading(String)
+    case streaming(String)
+    case translated(String)
+    case failed(String)
 }
 
 @MainActor
-private final class SelectionLookupViewModel: ObservableObject {
-    @Published var selectedText: String = ""
-    @Published var searchURL: URL?
+private final class TranslationViewModel: ObservableObject {
+    @Published var selectedText = ""
+    @Published var phase: TranslationPhase = .idle
+    @Published var modelLabel: String?
 
-    func present(context: SelectedTextContext) {
+    private var activeTask: Task<Void, Never>?
+    private var lastSettings: AppSettings?
+
+    func present(context: SelectedTextContext, settings: AppSettings) {
+        activeTask?.cancel()
+        lastSettings = settings
         selectedText = context.text
-        searchURL = GoogleMeaningSummaryExtractor.makeSearchURL(for: context.text)
+        modelLabel = nil
+        phase = .loading("Preparing local LLM...")
+        startTranslation(settings: settings)
     }
 
-    func openInBrowser() {
-        guard let searchURL else { return }
-        NSWorkspace.shared.open(searchURL)
+    func retry() {
+        guard let lastSettings else { return }
+        activeTask?.cancel()
+        modelLabel = nil
+        phase = .loading("Preparing local LLM...")
+        startTranslation(settings: lastSettings)
     }
 
-    func reset() {
-        searchURL = nil
+    func cancel() {
+        activeTask?.cancel()
+        activeTask = nil
+    }
+
+    func copyTranslation() {
+        guard case .translated(let translatedText) = phase else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(translatedText, forType: .string)
+    }
+
+    private func startTranslation(settings: AppSettings) {
+        let text = selectedText
+        activeTask = Task { [weak self] in
+            let progressTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                self?.updateLoadingMessage("Starting local MLX server...")
+                try? await Task.sleep(for: .seconds(22))
+                self?.updateLoadingMessage("Loading model into memory...")
+                try? await Task.sleep(for: .seconds(45))
+                self?.updateLoadingMessage("Still loading local model...")
+            }
+            defer { progressTask.cancel() }
+
+            do {
+                let result = try await LocalLLMRuntimeManager.shared.translate(
+                    text: text,
+                    settings: settings,
+                    onPartialTranslation: { [weak self] partialText in
+                        self?.updateStreamingText(partialText)
+                    }
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.modelLabel = result.modelLabel
+                    self?.phase = .translated(result.text)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.phase = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func updateLoadingMessage(_ message: String) {
+        guard case .loading = phase else { return }
+        phase = .loading(message)
+    }
+
+    private func updateStreamingText(_ text: String) {
+        guard !text.isEmpty else { return }
+        phase = .streaming(text)
     }
 }
 
-private struct SelectionLookupWebView: NSViewRepresentable {
-    let url: URL
-
-    func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.setValue(false, forKey: "drawsBackground")
-        webView.allowsBackForwardNavigationGestures = true
-        webView.load(URLRequest(url: url))
-        return webView
-    }
-
-    func updateNSView(_ webView: WKWebView, context: Context) {
-        guard webView.url != url else { return }
-        webView.load(URLRequest(url: url))
-    }
-}
-
-private struct SelectionLookupView: View {
-    @ObservedObject var viewModel: SelectionLookupViewModel
-    let onCloseRequested: () -> Void
+private struct TranslationPopupView: View {
+    @ObservedObject var viewModel: TranslationViewModel
+    let onOpenSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 14) {
+            header
 
-                    Text(viewModel.selectedText)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .lineLimit(2)
-                }
+            content
+                .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
 
-                Spacer(minLength: 8)
-
-                Button {
-                    viewModel.openInBrowser()
-                } label: {
-                    Image(systemName: "safari")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white.opacity(0.76))
-                .help("Open in Browser")
-
-                Button {
-                    onCloseRequested()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white.opacity(0.76))
-                .help("Close")
-            }
-
-            if let searchURL = viewModel.searchURL {
-                SelectionLookupWebView(url: searchURL)
-                    .frame(minHeight: 520)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            } else {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(.white.opacity(0.9))
-                    Text("Google を開いています...")
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                .frame(maxWidth: .infinity, minHeight: 520, alignment: .center)
-            }
-
+            footer
         }
         .padding(16)
-        .frame(width: 860)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.97),
-                            Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.98)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 10)
-        .preferredColorScheme(.dark)
-    }
-}
-
-@MainActor
-private final class GoogleAISessionSetupWindowController: NSWindowController, NSWindowDelegate {
-    private let webView: WKWebView
-    var onDismiss: (() -> Void)?
-
-    init() {
-        let sessionStore = GoogleAISessionStore.shared
-        let webView = WKWebView(frame: .zero, configuration: sessionStore.makeConfiguration())
-        sessionStore.configure(webView)
-        self.webView = webView
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 780),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Google AI Mode Setup"
-        window.isReleasedWhenClosed = false
-        window.center()
-        window.contentView = webView
-
-        super.init(window: window)
-        window.delegate = self
+        .frame(minWidth: 420, idealWidth: 520, maxWidth: .infinity, minHeight: 300)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "text.bubble.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.blue)
 
-    func show() {
-        guard let window else { return }
-        if let url = GoogleAISessionStore.shared.makeAIModeURL() {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 30
-            request.setValue("ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7", forHTTPHeaderField: "Accept-Language")
-            webView.load(request)
+            Text("Translation")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            Spacer()
         }
-
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
-    func windowWillClose(_ notification: Notification) {
-        onDismiss?()
-    }
-}
+    @ViewBuilder
+    private var content: some View {
+        switch viewModel.phase {
+        case .idle:
+            EmptyView()
+        case .loading(let message):
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(message)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
+        case .streaming(let partialText):
+            translationText(partialText)
+        case .translated(let translatedText):
+            translationText(translatedText)
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 10) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
 
-private final class SelectionLookupPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+                HStack(spacing: 8) {
+                    Button("Retry") {
+                        viewModel.retry()
+                    }
+
+                    Button("Settings") {
+                        onOpenSettings()
+                    }
+                }
+            }
+        }
+    }
+
+    private func translationText(_ text: String) -> some View {
+        ScrollView {
+            Text(text)
+                .font(.system(size: 17))
+                .foregroundStyle(.primary)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: 260)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if let modelLabel = viewModel.modelLabel {
+                Text(modelLabel)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Text("Local LLM")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                viewModel.copyTranslation()
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+                    .labelStyle(.iconOnly)
+            }
+            .disabled(!canCopy)
+            .help("Copy")
+        }
+    }
+
+    private var canCopy: Bool {
+        if case .translated = viewModel.phase {
+            return true
+        }
+        return false
+    }
 }
 
 @MainActor
-final class SelectionLookupWindowController: NSWindowController, NSWindowDelegate {
-    private let viewModel = SelectionLookupViewModel()
-    private weak var previouslyActiveApplication: NSRunningApplication?
-    private var isHiding = false
+private final class TranslationPopupWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
 
-    init() {
-        let host = NSHostingController(
-            rootView: SelectionLookupView(
+@MainActor
+private final class TranslationPopupShieldWindow: NSPanel {
+    var onClickOutside: (() -> Void)?
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        onClickOutside?()
+    }
+}
+
+@MainActor
+final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
+    private let viewModel = TranslationViewModel()
+    private let settings: AppSettings
+    private let onOpenSettings: () -> Void
+    private let popupWindow: TranslationPopupWindow
+    private let host: NSHostingController<TranslationPopupView>
+    private weak var previouslyActiveApplication: NSRunningApplication?
+    private var shieldWindows: [TranslationPopupShieldWindow] = []
+    private var isClosingProgrammatically = false
+
+    init(settings: AppSettings, onOpenSettings: @escaping () -> Void) {
+        self.settings = settings
+        self.onOpenSettings = onOpenSettings
+
+        self.host = NSHostingController(
+            rootView: TranslationPopupView(
                 viewModel: viewModel,
-                onCloseRequested: {}
+                onOpenSettings: {}
             )
         )
-
-        let panel = SelectionLookupPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),
-            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+        self.popupWindow = TranslationPopupWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
-        panel.contentViewController = host
 
-        super.init(window: panel)
+        super.init()
 
-        host.rootView = SelectionLookupView(
+        host.rootView = TranslationPopupView(
             viewModel: viewModel,
-            onCloseRequested: { [weak self] in
-                self?.hide()
+            onOpenSettings: { [weak self] in
+                self?.onOpenSettings()
             }
         )
 
-        panel.delegate = self
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        popupWindow.title = ""
+        popupWindow.titleVisibility = .hidden
+        popupWindow.titlebarAppearsTransparent = true
+        popupWindow.standardWindowButton(.closeButton)?.isHidden = true
+        popupWindow.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        popupWindow.standardWindowButton(.zoomButton)?.isHidden = true
+        popupWindow.isMovableByWindowBackground = true
+        popupWindow.isOpaque = false
+        popupWindow.backgroundColor = .clear
+        popupWindow.hasShadow = true
+        popupWindow.level = .floating
+        popupWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        popupWindow.isReleasedWhenClosed = false
+        popupWindow.minSize = NSSize(width: 420, height: 300)
+        popupWindow.contentViewController = host
+        popupWindow.delegate = self
     }
 
     func show(for context: SelectedTextContext) {
-        guard let window else { return }
-
+        hide(restoreApplication: false, cancelTranslation: true)
         capturePreviouslyActiveApplication()
-        viewModel.present(context: context)
-        positionWindow(anchoredTo: context.anchorRect)
-
-        isHiding = false
-        window.alphaValue = 0.0
-        NSApp.activate(ignoringOtherApps: true)
-        window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
-
-        NSAnimationContext.runAnimationGroup { animation in
-            animation.duration = 0.12
-            window.animator().alphaValue = 1.0
-        }
+        viewModel.present(context: context, settings: settings)
+        showPopup(at: NSEvent.mouseLocation)
     }
 
     func hide() {
-        guard let window, window.isVisible, !isHiding else { return }
-        isHiding = true
+        hide(restoreApplication: true, cancelTranslation: true)
+    }
 
-        NSAnimationContext.runAnimationGroup { animation in
-            animation.duration = 0.14
-            window.animator().alphaValue = 0.0
-        } completionHandler: {
-            Task { @MainActor in
-                window.orderOut(nil)
-                self.viewModel.reset()
-                self.isHiding = false
-                self.restorePreviouslyActiveApplicationIfNeeded()
+    private func hide(restoreApplication: Bool, cancelTranslation: Bool) {
+        if cancelTranslation {
+            viewModel.cancel()
+        }
+        guard popupWindow.isVisible else {
+            teardownShieldWindows()
+            if restoreApplication {
+                restorePreviouslyActiveApplication()
             }
+            return
+        }
+        isClosingProgrammatically = true
+        teardownShieldWindows()
+        popupWindow.orderOut(nil)
+        isClosingProgrammatically = false
+        if restoreApplication {
+            restorePreviouslyActiveApplication()
         }
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        hide()
-    }
-
-    private func positionWindow(anchoredTo anchorRect: CGRect) {
-        guard let window else { return }
-
-        let size = window.frame.size
-        let anchorPoint = CGPoint(x: anchorRect.midX, y: anchorRect.midY)
-        let screen = screenContaining(point: anchorPoint) ?? NSScreen.main ?? NSScreen.screens.first
-        let visibleFrame = screen?.visibleFrame ?? NSScreen.screens.reduce(into: CGRect.null) { partial, screen in
-            partial = partial.union(screen.visibleFrame)
-        }
-
-        let horizontalPadding: CGFloat = 12
-        let verticalPadding: CGFloat = 12
-        let gap: CGFloat = 14
-        let boundedFrame = visibleFrame.insetBy(dx: horizontalPadding, dy: verticalPadding)
-        let exclusionRect = anchorRect.insetBy(dx: -gap, dy: -gap)
-
-        func clamp(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
-            min(max(value, minimum), maximum)
-        }
-
-        func clampedOrigin(x: CGFloat, y: CGFloat) -> CGPoint {
-            let minimumX = boundedFrame.minX
-            let maximumX = max(minimumX, boundedFrame.maxX - size.width)
-            let minimumY = boundedFrame.minY
-            let maximumY = max(minimumY, boundedFrame.maxY - size.height)
-            return CGPoint(
-                x: clamp(x, min: minimumX, max: maximumX),
-                y: clamp(y, min: minimumY, max: maximumY)
-            )
-        }
-
-        func overlapArea(with rect: CGRect) -> CGFloat {
-            guard rect.intersects(exclusionRect) else { return 0 }
-            return rect.intersection(exclusionRect).width * rect.intersection(exclusionRect).height
-        }
-
-        let spaceAbove = boundedFrame.maxY - anchorRect.maxY
-        let spaceBelow = anchorRect.minY - boundedFrame.minY
-        let spaceRight = boundedFrame.maxX - anchorRect.maxX
-        let spaceLeft = anchorRect.minX - boundedFrame.minX
-
-        let verticalCandidates: [(String, CGPoint)] = spaceAbove >= spaceBelow
-            ? [
-                ("above", CGPoint(x: anchorPoint.x - (size.width / 2), y: anchorRect.maxY + gap)),
-                ("below", CGPoint(x: anchorPoint.x - (size.width / 2), y: anchorRect.minY - size.height - gap))
-            ]
-            : [
-                ("below", CGPoint(x: anchorPoint.x - (size.width / 2), y: anchorRect.minY - size.height - gap)),
-                ("above", CGPoint(x: anchorPoint.x - (size.width / 2), y: anchorRect.maxY + gap))
-            ]
-
-        let horizontalCandidates: [(String, CGPoint)] = spaceRight >= spaceLeft
-            ? [
-                ("right", CGPoint(x: anchorRect.maxX + gap, y: anchorPoint.y - (size.height / 2))),
-                ("left", CGPoint(x: anchorRect.minX - size.width - gap, y: anchorPoint.y - (size.height / 2)))
-            ]
-            : [
-                ("left", CGPoint(x: anchorRect.minX - size.width - gap, y: anchorPoint.y - (size.height / 2))),
-                ("right", CGPoint(x: anchorRect.maxX + gap, y: anchorPoint.y - (size.height / 2)))
-            ]
-
-        let orderedCandidates = verticalCandidates + horizontalCandidates
-        var bestFrame: CGRect?
-        var bestOverlap = CGFloat.greatestFiniteMagnitude
-
-        for (_, preferredOrigin) in orderedCandidates {
-            let origin = clampedOrigin(x: preferredOrigin.x, y: preferredOrigin.y)
-            let frame = CGRect(origin: origin, size: size)
-            let overlap = overlapArea(with: frame)
-
-            if overlap == 0 {
-                window.setFrameOrigin(origin)
-                return
-            }
-
-            if overlap < bestOverlap {
-                bestOverlap = overlap
-                bestFrame = frame
-            }
-        }
-
-        window.setFrameOrigin(bestFrame?.origin ?? clampedOrigin(
-            x: anchorPoint.x - (size.width / 2),
-            y: anchorRect.maxY + gap
-        ))
-    }
-
-    private func screenContaining(point: CGPoint) -> NSScreen? {
-        NSScreen.screens.first { $0.visibleFrame.contains(point) || $0.frame.contains(point) }
+    func windowWillClose(_ notification: Notification) {
+        guard !isClosingProgrammatically else { return }
+        teardownShieldWindows()
+        viewModel.cancel()
+        restorePreviouslyActiveApplication()
     }
 
     private func capturePreviouslyActiveApplication() {
-        let currentApp = NSRunningApplication.current
-        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
-              frontmostApplication != currentApp else {
-            previouslyActiveApplication = nil
-            return
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        previouslyActiveApplication = NSWorkspace.shared.runningApplications.first { application in
+            application.isActive && application.processIdentifier != ownPID
         }
-        previouslyActiveApplication = frontmostApplication
     }
 
-    private func restorePreviouslyActiveApplicationIfNeeded() {
-        guard let previouslyActiveApplication,
-              !previouslyActiveApplication.isTerminated else {
-            return
+    private func restorePreviouslyActiveApplication() {
+        previouslyActiveApplication?.activate(options: [])
+        previouslyActiveApplication = nil
+    }
+
+    private func showPopup(at point: NSPoint) {
+        positionPopup(near: point)
+        NSApp.activate(ignoringOtherApps: true)
+        installShieldWindows(around: popupWindow)
+        popupWindow.alphaValue = 0.0
+        popupWindow.orderFrontRegardless()
+        popupWindow.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            popupWindow.animator().alphaValue = 1.0
         }
-        previouslyActiveApplication.activate(options: [])
+    }
+
+    private func installShieldWindows(around popupWindow: NSWindow) {
+        teardownShieldWindows()
+
+        shieldWindows = NSScreen.screens.map { screen in
+            let shieldWindow = TranslationPopupShieldWindow(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false,
+                screen: screen
+            )
+            shieldWindow.backgroundColor = .clear
+            shieldWindow.isOpaque = false
+            shieldWindow.hasShadow = false
+            shieldWindow.level = popupWindow.level
+            shieldWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            shieldWindow.ignoresMouseEvents = false
+            shieldWindow.isReleasedWhenClosed = false
+            shieldWindow.onClickOutside = { [weak self] in
+                self?.hide()
+            }
+            shieldWindow.orderFrontRegardless()
+            return shieldWindow
+        }
+
+        shieldWindows.forEach { shieldWindow in
+            popupWindow.orderFrontRegardless()
+            popupWindow.order(.above, relativeTo: shieldWindow.windowNumber)
+        }
+    }
+
+    private func teardownShieldWindows() {
+        shieldWindows.forEach { $0.orderOut(nil) }
+        shieldWindows.removeAll()
+    }
+
+    private func positionPopup(near point: NSPoint) {
+        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visibleFrame = screen?.visibleFrame ?? popupWindow.frame
+        let margin: CGFloat = 8
+        let gap: CGFloat = 8
+        let windowSize = popupWindow.frame.size
+        let proposedOrigin = NSPoint(
+            x: point.x - (windowSize.width / 2),
+            y: point.y - windowSize.height - gap
+        )
+        let minX = visibleFrame.minX + margin
+        let minY = visibleFrame.minY + margin
+        let maxX = max(minX, visibleFrame.maxX - windowSize.width - margin)
+        let maxY = max(minY, visibleFrame.maxY - windowSize.height - margin)
+        let clampedOrigin = NSPoint(
+            x: min(max(proposedOrigin.x, minX), maxX),
+            y: min(max(proposedOrigin.y, minY), maxY)
+        )
+        popupWindow.setFrameOrigin(clampedOrigin)
     }
 }

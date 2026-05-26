@@ -16,6 +16,7 @@
 		27A2179AA312B46C5FD004E7 /* libClipboardCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C14B034E62C2F890348057C0 /* libClipboardCore.a */; };
 		2DB5715ECD27E66018217BF4 /* MacClipboardApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC2C5CF87B0E4170A33FF26 /* MacClipboardApp.swift */; };
 		33CC1E1FC93C1BC7C1A26711 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B09B07D899F914F86D4526 /* AppEnvironment.swift */; };
+		35B78F4D9A21C35B3D9167E1 /* NotchAirDropController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D7C2895AB247B1878C892F /* NotchAirDropController.swift */; };
 		3B132E5C1CF0DCBBB3E5D607 /* PasteboardReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CF58844777858CC66A11621 /* PasteboardReader.swift */; };
 		3CAA115A931CE61218FC6ECD /* CopyServiceXPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A94B9F716E93529DE1B7442 /* CopyServiceXPC.swift */; };
 		3D53D797B0A3DC21F58958F0 /* AppConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93444EDC94895E02A493B98E /* AppConstants.swift */; };
@@ -24,6 +25,7 @@
 		46A402DAA41670C92711A912 /* libClipboardCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C14B034E62C2F890348057C0 /* libClipboardCore.a */; };
 		4AFE2F753BC8F6D6C992197A /* QuickPanelWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C98398628DA940C2205CDB08 /* QuickPanelWindowController.swift */; };
 		544DEEAEEB5FF4E72D627613 /* ClipboardWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D62F804A33399A9B47D0EF9A /* ClipboardWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5F4E72A6B81246C19AF5E2E1 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E1A6DCD24774C42974BC419 /* SettingsWindowController.swift */; };
 		74C1E260333228DC8F153A56 /* ClipboardListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92CFEE985614C9E0ECFB92EA /* ClipboardListViewModel.swift */; };
 		77972BD145B388C60D202DD9 /* ClipboardWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C544D5FD38489F816B9E2D14 /* ClipboardWriter.swift */; };
 		7EA96EB2696C6BF54CCACC38 /* QuickPanelViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9AD26A4CE962507D0A2682 /* QuickPanelViewModel.swift */; };
@@ -31,7 +33,9 @@
 		8573C7D608CC7A3E7ABE8FE3 /* libClipboardCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C14B034E62C2F890348057C0 /* libClipboardCore.a */; };
 		8597133FECBBAD6721EBD359 /* MenuBarContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA32491E243E2DE199CF1477 /* MenuBarContentView.swift */; };
 		860E9AB8ADBC8F9AABA9FB03 /* WidgetCopyIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C122744102579EE3322F4683 /* WidgetCopyIntent.swift */; };
+		8B321F8734B4455EAD96E3A2 /* WelcomeGuideWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6781AA7FA5544388D145B0C /* WelcomeGuideWindowController.swift */; };
 		9DAB71C782C39B419459472A /* QuickPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3BFBB635D8200CCC76DF72 /* QuickPanelView.swift */; };
+		A16D45DF20A743F381B49E92 /* WelcomeGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA59B90A6FB84B2D84FFB7D1 /* WelcomeGuideView.swift */; };
 		A5F4E1D02BC14E2C9F0C1122 /* SelectionLookupWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A4F6C13D9E41A5A0B31744 /* SelectionLookupWindowController.swift */; };
 		AE107FDBCA880A2E7EEEE489 /* libClipboardCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = C14B034E62C2F890348057C0 /* libClipboardCore.a */; };
 		B29F384541BD22D497D14F12 /* ClipboardRepositoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A02540D38012D2AD008F54 /* ClipboardRepositoryTests.swift */; };
@@ -133,6 +137,7 @@
 		35A0F494DC7E7A3F9EA3D63F /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = XcodeSupport/XPC/Info.plist; sourceTree = "<group>"; };
 		370B643446DFD76B15DD285B /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = XcodeSupport/App/Info.plist; sourceTree = "<group>"; };
 		3E6B2D00462E7C9F3B03F47A /* CopyServiceHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CopyServiceHost.swift; path = Sources/ClipboardCopyHelper/CopyServiceHost.swift; sourceTree = "<group>"; };
+		4E1A6DCD24774C42974BC419 /* SettingsWindowController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsWindowController.swift; path = Sources/MacClipboardApp/Views/SettingsWindowController.swift; sourceTree = "<group>"; };
 		59491DC9FAA450C13FF8DA0F /* GlobalShortcutManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GlobalShortcutManager.swift; path = Sources/MacClipboardApp/Shortcuts/GlobalShortcutManager.swift; sourceTree = "<group>"; };
 		5C3D73EF2F8C72CF007753E6 /* MacClipboardAppRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MacClipboardAppRelease.entitlements; sourceTree = "<group>"; };
 		6678697A5A22A2418C2D4746 /* FileBackedBinaryStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FileBackedBinaryStore.swift; path = Sources/ClipboardCore/Services/FileBackedBinaryStore.swift; sourceTree = "<group>"; };
@@ -144,9 +149,10 @@
 		8A94B9F716E93529DE1B7442 /* CopyServiceXPC.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CopyServiceXPC.swift; path = Sources/ClipboardCore/XPC/CopyServiceXPC.swift; sourceTree = "<group>"; };
 		8CF58844777858CC66A11621 /* PasteboardReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasteboardReader.swift; path = Sources/ClipboardCore/Services/PasteboardReader.swift; sourceTree = "<group>"; };
 		92CFEE985614C9E0ECFB92EA /* ClipboardListViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClipboardListViewModel.swift; path = Sources/MacClipboardApp/ViewModels/ClipboardListViewModel.swift; sourceTree = "<group>"; };
+		94D7C2895AB247B1878C892F /* NotchAirDropController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NotchAirDropController.swift; path = Sources/MacClipboardApp/Services/NotchAirDropController.swift; sourceTree = "<group>"; };
 		93444EDC94895E02A493B98E /* AppConstants.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppConstants.swift; path = Sources/ClipboardCore/Utilities/AppConstants.swift; sourceTree = "<group>"; };
 		98410713BD7C2CA763E4A13C /* main.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/ClipboardCopyHelper/main.swift; sourceTree = "<group>"; };
-		9BF4028457F78BA6F08EE659 /* MacClipboardApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacClipboardApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9BF4028457F78BA6F08EE659 /* MacClipboard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacClipboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9C23C1B7D313517B32B98DAB /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; name = App.entitlements; path = XcodeSupport/App/App.entitlements; sourceTree = "<group>"; };
 		A1B09B07D899F914F86D4526 /* AppEnvironment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppEnvironment.swift; path = Sources/MacClipboardApp/App/AppEnvironment.swift; sourceTree = "<group>"; };
 		B0BEFFE174E0AADF3F86E24A /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = XcodeSupport/Widget/Info.plist; sourceTree = "<group>"; };
@@ -165,6 +171,8 @@
 		CA9AD26A4CE962507D0A2682 /* QuickPanelViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickPanelViewModel.swift; path = Sources/MacClipboardApp/ViewModels/QuickPanelViewModel.swift; sourceTree = "<group>"; };
 		D62F804A33399A9B47D0EF9A /* ClipboardWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ClipboardWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E45AEA7AC38C75F35899C57F /* WidgetCopyBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WidgetCopyBridge.swift; path = Sources/ClipboardCore/XPC/WidgetCopyBridge.swift; sourceTree = "<group>"; };
+		E6781AA7FA5544388D145B0C /* WelcomeGuideWindowController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WelcomeGuideWindowController.swift; path = Sources/MacClipboardApp/Views/WelcomeGuideWindowController.swift; sourceTree = "<group>"; };
+		EA59B90A6FB84B2D84FFB7D1 /* WelcomeGuideView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WelcomeGuideView.swift; path = Sources/MacClipboardApp/Views/WelcomeGuideView.swift; sourceTree = "<group>"; };
 		EF9E0D990E4C92C494B5D8A3 /* FrontmostAppProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FrontmostAppProvider.swift; path = Sources/ClipboardCore/Services/FrontmostAppProvider.swift; sourceTree = "<group>"; };
 		F29A80D340AF0AA2A62A8B9D /* XPC.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; name = XPC.entitlements; path = XcodeSupport/XPC/XPC.entitlements; sourceTree = "<group>"; };
 		FA32491E243E2DE199CF1477 /* MenuBarContentView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MenuBarContentView.swift; path = Sources/MacClipboardApp/Views/MenuBarContentView.swift; sourceTree = "<group>"; };
@@ -261,7 +269,7 @@
 			isa = PBXGroup;
 			children = (
 				C14B034E62C2F890348057C0 /* libClipboardCore.a */,
-				9BF4028457F78BA6F08EE659 /* MacClipboardApp.app */,
+				9BF4028457F78BA6F08EE659 /* MacClipboard.app */,
 				D62F804A33399A9B47D0EF9A /* ClipboardWidgetExtension.appex */,
 				277797131BE4D5ECDC6887AA /* ClipboardCopyHelper.xpc */,
 				0677F57B3D1130AE57F412E7 /* ClipboardCoreTests.xctest */,
@@ -290,6 +298,7 @@
 				E45AEA7AC38C75F35899C57F /* WidgetCopyBridge.swift */,
 				A1B09B07D899F914F86D4526 /* AppEnvironment.swift */,
 				BFC2C5CF87B0E4170A33FF26 /* MacClipboardApp.swift */,
+				94D7C2895AB247B1878C892F /* NotchAirDropController.swift */,
 				59491DC9FAA450C13FF8DA0F /* GlobalShortcutManager.swift */,
 				92CFEE985614C9E0ECFB92EA /* ClipboardListViewModel.swift */,
 				CA9AD26A4CE962507D0A2682 /* QuickPanelViewModel.swift */,
@@ -297,7 +306,10 @@
 				BD3BFBB635D8200CCC76DF72 /* QuickPanelView.swift */,
 				C98398628DA940C2205CDB08 /* QuickPanelWindowController.swift */,
 				B6A4F6C13D9E41A5A0B31744 /* SelectionLookupWindowController.swift */,
+				4E1A6DCD24774C42974BC419 /* SettingsWindowController.swift */,
 				6BDD04D8B2093DED29196E1D /* SettingsView.swift */,
+				E6781AA7FA5544388D145B0C /* WelcomeGuideWindowController.swift */,
+				EA59B90A6FB84B2D84FFB7D1 /* WelcomeGuideView.swift */,
 				7421C0BD9204294FD12F3786 /* ClipboardWidget.swift */,
 				C122744102579EE3322F4683 /* WidgetCopyIntent.swift */,
 				3E6B2D00462E7C9F3B03F47A /* CopyServiceHost.swift */,
@@ -410,9 +422,9 @@
 			productReference = C14B034E62C2F890348057C0 /* libClipboardCore.a */;
 			productType = "com.apple.product-type.library.static";
 		};
-		EE7A84EF9C7412446079CBD2 /* MacClipboardApp */ = {
+		EE7A84EF9C7412446079CBD2 /* MacClipboard */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = F3C5CC82F370EFEC0E6E4A5A /* Build configuration list for PBXNativeTarget "MacClipboardApp" */;
+			buildConfigurationList = F3C5CC82F370EFEC0E6E4A5A /* Build configuration list for PBXNativeTarget "MacClipboard" */;
 			buildPhases = (
 				94414220BE90064DE2AA6F27 /* Sources */,
 				3E2C956E684D6B83DDFB2787 /* Frameworks */,
@@ -427,9 +439,9 @@
 				95CA712CFEDFBC34DD4644F7 /* PBXTargetDependency */,
 				D2953C607DDB1F73D5AF3766 /* PBXTargetDependency */,
 			);
-			name = MacClipboardApp;
-			productName = MacClipboardApp;
-			productReference = 9BF4028457F78BA6F08EE659 /* MacClipboardApp.app */;
+			name = MacClipboard;
+			productName = MacClipboard;
+			productReference = 9BF4028457F78BA6F08EE659 /* MacClipboard.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -456,7 +468,7 @@
 			projectRoot = "";
 			targets = (
 				DFD41F8611A809A5B356A5D1 /* ClipboardCore */,
-				EE7A84EF9C7412446079CBD2 /* MacClipboardApp */,
+				EE7A84EF9C7412446079CBD2 /* MacClipboard */,
 				109D93A4C86AE2B7CDE457BD /* ClipboardWidgetExtension */,
 				69BB1D6C3BF5F48EB9AEE94B /* ClipboardCopyHelper */,
 				883EDD43F768730CFB12C403 /* ClipboardCoreTests */,
@@ -526,6 +538,7 @@
 			files = (
 				33CC1E1FC93C1BC7C1A26711 /* AppEnvironment.swift in Sources */,
 				2DB5715ECD27E66018217BF4 /* MacClipboardApp.swift in Sources */,
+				35B78F4D9A21C35B3D9167E1 /* NotchAirDropController.swift in Sources */,
 				E9B4C3964198C0B413C169BB /* GlobalShortcutManager.swift in Sources */,
 				74C1E260333228DC8F153A56 /* ClipboardListViewModel.swift in Sources */,
 				7EA96EB2696C6BF54CCACC38 /* QuickPanelViewModel.swift in Sources */,
@@ -533,7 +546,10 @@
 				9DAB71C782C39B419459472A /* QuickPanelView.swift in Sources */,
 				4AFE2F753BC8F6D6C992197A /* QuickPanelWindowController.swift in Sources */,
 				A5F4E1D02BC14E2C9F0C1122 /* SelectionLookupWindowController.swift in Sources */,
+				5F4E72A6B81246C19AF5E2E1 /* SettingsWindowController.swift in Sources */,
 				CF602B7F59B626E9DA38D7E5 /* SettingsView.swift in Sources */,
+				8B321F8734B4455EAD96E3A2 /* WelcomeGuideWindowController.swift in Sources */,
+				A16D45DF20A743F381B49E92 /* WelcomeGuideView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -612,10 +628,12 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = XcodeSupport/XPC/XPC.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				INFOPLIST_FILE = XcodeSupport/XPC/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.copyhelper;
 				PRODUCT_NAME = ClipboardCopyHelper;
 				REGISTER_APP_GROUPS = YES;
@@ -638,7 +656,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.tests;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MacClipboardApp.app/Contents/MacOS/MacClipboardApp";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MacClipboard.app/Contents/MacOS/MacClipboard";
 			};
 			name = Debug;
 		};
@@ -655,7 +673,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.tests;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MacClipboardApp.app/Contents/MacOS/MacClipboardApp";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MacClipboard.app/Contents/MacOS/MacClipboard";
 			};
 			name = Release;
 		};
@@ -666,6 +684,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = XcodeSupport/XPC/XPC.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -677,6 +696,7 @@
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				INFOPLIST_FILE = XcodeSupport/XPC/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.copyhelper;
 				PRODUCT_NAME = ClipboardCopyHelper;
 				REGISTER_APP_GROUPS = YES;
@@ -771,6 +791,7 @@
 				CODE_SIGN_ENTITLEMENTS = MacClipboardAppRelease.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -781,14 +802,17 @@
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				INFOPLIST_FILE = XcodeSupport/App/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = MacClipboard;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../PlugIns",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard;
-				PRODUCT_NAME = MacClipboardApp;
+				PRODUCT_NAME = MacClipboard;
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
@@ -811,6 +835,7 @@
 				CODE_SIGN_ENTITLEMENTS = XcodeSupport/App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -821,14 +846,17 @@
 				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				INFOPLIST_FILE = XcodeSupport/App/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = MacClipboard;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 					"@executable_path/../PlugIns",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard;
-				PRODUCT_NAME = MacClipboardApp;
+				PRODUCT_NAME = MacClipboard;
 				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
@@ -870,6 +898,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = XcodeSupport/Widget/Widget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -881,6 +910,7 @@
 				ENABLE_RESOURCE_ACCESS_PHOTO_LIBRARY = NO;
 				INFOPLIST_FILE = XcodeSupport/Widget/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.widget;
 				PRODUCT_NAME = ClipboardWidgetExtension;
 				REGISTER_APP_GROUPS = YES;
@@ -986,10 +1016,12 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_ENTITLEMENTS = XcodeSupport/Widget/Widget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = J7TC5N99UN;
 				INFOPLIST_FILE = XcodeSupport/Widget/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = jp.coremedica.macclipboard.widget;
 				PRODUCT_NAME = ClipboardWidgetExtension;
 				REGISTER_APP_GROUPS = YES;
@@ -1047,7 +1079,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		F3C5CC82F370EFEC0E6E4A5A /* Build configuration list for PBXNativeTarget "MacClipboardApp" */ = {
+		F3C5CC82F370EFEC0E6E4A5A /* Build configuration list for PBXNativeTarget "MacClipboard" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				726250069744EE43B925DB47 /* Release */,

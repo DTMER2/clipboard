@@ -7,9 +7,21 @@ private final class QuickPanelWindow: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private final class QuickPanelShieldWindow: NSPanel {
+    var onClickOutside: (() -> Void)?
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        onClickOutside?()
+    }
+}
+
 @MainActor
 final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
     private weak var previouslyActiveApplication: NSRunningApplication?
+    private var shieldWindows: [QuickPanelShieldWindow] = []
 
     init(viewModel: QuickPanelViewModel, settings: AppSettings) {
         let rootView = QuickPanelView(viewModel: viewModel, settings: settings)
@@ -53,7 +65,8 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
     func show() {
         guard let window else { return }
         capturePreviouslyActiveApplication()
-        window.center()
+        center(window)
+        installShieldWindows(around: window)
         window.alphaValue = 0.0
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
@@ -70,6 +83,7 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
             window.animator().alphaValue = 0.0
         } completionHandler: {
             Task { @MainActor in
+                self.teardownShieldWindows()
                 window.orderOut(nil)
                 self.restorePreviouslyActiveApplicationIfNeeded()
             }
@@ -96,5 +110,60 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         previouslyActiveApplication.activate(options: [])
+    }
+
+    private func installShieldWindows(around quickPanelWindow: NSWindow) {
+        teardownShieldWindows()
+
+        shieldWindows = NSScreen.screens.map { screen in
+            let shieldWindow = QuickPanelShieldWindow(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false,
+                screen: screen
+            )
+            shieldWindow.backgroundColor = .clear
+            shieldWindow.isOpaque = false
+            shieldWindow.hasShadow = false
+            shieldWindow.level = quickPanelWindow.level
+            shieldWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            shieldWindow.ignoresMouseEvents = false
+            shieldWindow.isReleasedWhenClosed = false
+            shieldWindow.onClickOutside = { [weak self] in
+                self?.hide()
+            }
+            shieldWindow.orderFrontRegardless()
+            return shieldWindow
+        }
+
+        shieldWindows.forEach { shieldWindow in
+            quickPanelWindow.orderFrontRegardless()
+            quickPanelWindow.order(.above, relativeTo: shieldWindow.windowNumber)
+        }
+    }
+
+    private func teardownShieldWindows() {
+        shieldWindows.forEach { $0.orderOut(nil) }
+        shieldWindows.removeAll()
+    }
+
+    private func center(_ window: NSWindow) {
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = NSApp.keyWindow?.screen
+            ?? NSApp.mainWindow?.screen
+            ?? NSScreen.main
+            ?? NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+        let visibleFrame = screen?.visibleFrame ?? window.screen?.visibleFrame
+        guard let visibleFrame else {
+            window.center()
+            return
+        }
+
+        let origin = NSPoint(
+            x: visibleFrame.midX - (window.frame.width / 2),
+            y: visibleFrame.midY - (window.frame.height / 2)
+        )
+        window.setFrameOrigin(origin)
     }
 }

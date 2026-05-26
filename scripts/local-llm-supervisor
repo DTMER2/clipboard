@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+RUNTIME_NAME = "com.yamadatarou.local-llm-server"
+TMP_DIR = Path(os.environ.get("MACCLIPBOARD_LLM_RUNTIME_DIR", "/tmp"))
+LOCK_PATH = TMP_DIR / f"{RUNTIME_NAME}.lock"
+LOG_PATH = TMP_DIR / f"{RUNTIME_NAME}.log"
+ACTIVITY_PATH = TMP_DIR / f"{RUNTIME_NAME}.activity"
+CACHE_DIR = TMP_DIR / f"{RUNTIME_NAME}.cache"
+HUB_CACHE_DIR = CACHE_DIR / "hub"
+
+
+def touch_activity() -> None:
+    ACTIVITY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ACTIVITY_PATH.write_text(str(int(time.time() * 1000)), encoding="utf-8")
+
+
+def read_pid() -> int | None:
+    try:
+        value = LOCK_PATH.read_text(encoding="utf-8").strip()
+        pid = int(value)
+        return pid if pid > 0 else None
+    except Exception:
+        return None
+
+
+def pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def terminate_pid(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    except Exception:
+        return
+
+
+def log_tail() -> str:
+    try:
+        text = LOG_PATH.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
+    return " ".join(text.split())[-900:]
+
+
+def models_url(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/models"
+
+
+def fetch_models(base_url: str, timeout: float) -> dict | None:
+    try:
+        with urllib.request.urlopen(models_url(base_url), timeout=timeout) as response:
+            if response.status < 200 or response.status >= 300:
+                return None
+            return json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def model_ids(payload: dict | None) -> list[str]:
+    if not isinstance(payload, dict):
+        return []
+
+    ids: list[str] = []
+    data = payload.get("data")
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
+                ids.append(item["id"])
+
+    models = payload.get("models")
+    if isinstance(models, list):
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            value = item.get("name") if isinstance(item.get("name"), str) else item.get("model")
+            if isinstance(value, str) and value:
+                ids.append(value)
+
+    ids.sort(key=lambda value: 0 if Path(value).exists() else 1)
+    return ids
+
+
+def current_endpoint(base_url: str, timeout: float = 2.0) -> dict | None:
+    payload = fetch_models(base_url, timeout)
+    ids = model_ids(payload)
+    if not ids:
+        return None
+    return {"base_url": base_url.rstrip("/"), "model": ids[0], "pid": read_pid()}
+
+
+def lock_stale(base_url: str, startup_timeout: int) -> bool:
+    pid = read_pid()
+    if pid is None or not pid_alive(pid):
+        return True
+
+    try:
+        age = time.time() - LOCK_PATH.stat().st_mtime
+    except FileNotFoundError:
+        return True
+
+    if age > startup_timeout and current_endpoint(base_url, timeout=1.0) is None:
+        return True
+
+    return False
+
+
+def acquire_lock(base_url: str, startup_timeout: int) -> bool:
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if lock_stale(base_url, startup_timeout):
+            LOCK_PATH.unlink(missing_ok=True)
+            try:
+                fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                return False
+        else:
+            return False
+
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(f"{os.getpid()}\n")
+    return True
+
+
+def wait_for_endpoint(base_url: str, timeout: int, server_pid: int | None = None) -> dict:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        endpoint = current_endpoint(base_url, timeout=2.0)
+        if endpoint is not None:
+            return endpoint
+        if server_pid is not None and not pid_alive(server_pid):
+            detail = log_tail()
+            suffix = f" / {detail}" if detail else ""
+            raise RuntimeError(f"local LLM server exited before becoming ready{suffix}")
+        time.sleep(2)
+
+    detail = log_tail()
+    suffix = f" / {detail}" if detail else ""
+    raise RuntimeError(f"local LLM server did not become ready{suffix}")
+
+
+def server_env(python_path: str | None) -> dict[str, str]:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    HUB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    env.setdefault("HF_HOME", str(CACHE_DIR))
+    env.setdefault("HF_HUB_CACHE", str(HUB_CACHE_DIR))
+    env.setdefault("HUGGINGFACE_HUB_CACHE", str(HUB_CACHE_DIR))
+    env.setdefault("MLX_CACHE_DIR", str(CACHE_DIR))
+    env.setdefault("XDG_CACHE_HOME", str(CACHE_DIR))
+    env["PYTHONUNBUFFERED"] = "1"
+
+    if python_path:
+        venv = Path(python_path).resolve().parent.parent
+        if (venv / "bin").is_dir():
+            env["VIRTUAL_ENV"] = str(venv)
+            env["PATH"] = f"{venv / 'bin'}:{env.get('PATH', '')}"
+
+    return env
+
+
+def spawn_server(args: argparse.Namespace) -> int:
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    log = open(LOG_PATH, "w", encoding="utf-8")
+
+    command = [
+        args.python,
+        "-m",
+        "mlx_lm.server",
+        "--model",
+        args.model,
+        "--host",
+        args.host,
+        "--port",
+        str(args.port),
+    ]
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=log,
+        start_new_session=True,
+        env=server_env(args.python),
+    )
+    log.close()
+    LOCK_PATH.write_text(f"{process.pid}\n", encoding="utf-8")
+    return process.pid
+
+
+def spawn_monitor(args: argparse.Namespace, server_pid: int) -> None:
+    command = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "monitor",
+        "--host",
+        args.host,
+        "--port",
+        str(args.port),
+        "--server-pid",
+        str(server_pid),
+        "--idle-seconds",
+        str(args.idle_seconds),
+    ]
+    subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+    )
+
+
+def ensure(args: argparse.Namespace) -> int:
+    base_url = f"http://{args.host}:{args.port}/v1"
+    existing = current_endpoint(base_url)
+    if existing is not None:
+        touch_activity()
+        print(json.dumps(existing))
+        return 0
+
+    if not acquire_lock(base_url, args.startup_timeout):
+        endpoint = wait_for_endpoint(base_url, args.startup_timeout)
+        touch_activity()
+        print(json.dumps(endpoint))
+        return 0
+
+    try:
+        touch_activity()
+        server_pid = spawn_server(args)
+        spawn_monitor(args, server_pid)
+        endpoint = wait_for_endpoint(base_url, args.startup_timeout, server_pid=server_pid)
+        endpoint["pid"] = server_pid
+        touch_activity()
+        print(json.dumps(endpoint))
+        return 0
+    except Exception:
+        LOCK_PATH.unlink(missing_ok=True)
+        raise
+
+
+def monitor(args: argparse.Namespace) -> int:
+    base_url = f"http://{args.host}:{args.port}/v1"
+    idle_seconds = max(60, args.idle_seconds)
+    while True:
+        if not pid_alive(args.server_pid):
+            LOCK_PATH.unlink(missing_ok=True)
+            return 0
+
+        endpoint = current_endpoint(base_url, timeout=2.0)
+        if endpoint is None:
+            if not pid_alive(args.server_pid):
+                LOCK_PATH.unlink(missing_ok=True)
+                return 0
+        else:
+            try:
+                last_activity = ACTIVITY_PATH.stat().st_mtime
+            except FileNotFoundError:
+                last_activity = time.time()
+                touch_activity()
+
+            if time.time() - last_activity >= idle_seconds:
+                terminate_pid(args.server_pid)
+                time.sleep(2)
+                LOCK_PATH.unlink(missing_ok=True)
+                return 0
+
+        time.sleep(10)
+
+
+def stop(_: argparse.Namespace) -> int:
+    pid = read_pid()
+    if pid is not None:
+        terminate_pid(pid)
+    LOCK_PATH.unlink(missing_ok=True)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    ensure_parser = subparsers.add_parser("ensure")
+    ensure_parser.add_argument("--model", required=True)
+    ensure_parser.add_argument("--python", default="/Users/yamadatarou/mlx-lm-work/.venv/bin/python")
+    ensure_parser.add_argument("--host", default="127.0.0.1")
+    ensure_parser.add_argument("--port", type=int, default=11435)
+    ensure_parser.add_argument("--startup-timeout", type=int, default=180)
+    ensure_parser.add_argument("--idle-seconds", type=int, default=300)
+    ensure_parser.set_defaults(func=ensure)
+
+    monitor_parser = subparsers.add_parser("monitor")
+    monitor_parser.add_argument("--host", default="127.0.0.1")
+    monitor_parser.add_argument("--port", type=int, default=11435)
+    monitor_parser.add_argument("--server-pid", type=int, required=True)
+    monitor_parser.add_argument("--idle-seconds", type=int, default=300)
+    monitor_parser.set_defaults(func=monitor)
+
+    touch_parser = subparsers.add_parser("touch")
+    touch_parser.set_defaults(func=lambda _: (touch_activity() or 0))
+
+    stop_parser = subparsers.add_parser("stop")
+    stop_parser.set_defaults(func=stop)
+
+    args = parser.parse_args()
+    try:
+        return int(args.func(args))
+    except Exception as error:
+        detail = log_tail()
+        payload = {"error": str(error), "log": detail}
+        print(json.dumps(payload), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

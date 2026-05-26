@@ -83,6 +83,35 @@ struct ClipboardRepositoryTests {
     }
 
     @Test
+    func recentReturnsPinnedItemsBeforeMoreRecentUnpinnedItems() throws {
+        let repository = try makeRepository(maxItems: 10)
+
+        let olderPinned = ClipboardPayload(
+            kind: .text,
+            textContent: "older-pinned",
+            contentHash: ClipboardHashing.hash(text: "older-pinned"),
+            byteSize: 12
+        )
+        let pinnedItem = try repository.append(olderPinned)
+        try repository.pin(id: pinnedItem.id, pinned: true)
+
+        Thread.sleep(forTimeInterval: 0.005)
+
+        let newerUnpinned = ClipboardPayload(
+            kind: .text,
+            textContent: "newer-unpinned",
+            contentHash: ClipboardHashing.hash(text: "newer-unpinned"),
+            byteSize: 14
+        )
+        _ = try repository.append(newerUnpinned)
+
+        let items = try repository.recent(limit: 10)
+        #expect(items.count == 2)
+        #expect(items[0].id == pinnedItem.id)
+        #expect(items[1].textContent == "newer-unpinned")
+    }
+
+    @Test
     func oversizeBinaryPayloadIsRejected() throws {
         let repository = try makeRepository(maxItems: 10)
         let payload = ClipboardPayload(
@@ -98,6 +127,21 @@ struct ClipboardRepositoryTests {
     }
 
     @Test
+    func oversizeFileReferenceIsAccepted() throws {
+        let repository = try makeRepository(maxItems: 10)
+        let payload = ClipboardPayload(
+            kind: .file,
+            binaryRef: BinaryRef(mode: .filePath, bookmarkData: Data("/tmp/huge.mov".utf8), originalFilename: "huge.mov"),
+            contentHash: ClipboardHashing.hash(url: URL(fileURLWithPath: "/tmp/huge.mov")),
+            byteSize: Int64(AppConstants.maxBinaryBytes + 1)
+        )
+
+        let item = try repository.append(payload)
+        #expect(item.kind == .file)
+        #expect(item.originalFilename == "huge.mov")
+    }
+
+    @Test
     func invalidBookmarkFailsToResolve() throws {
         let store = FileBackedBinaryStore()
         let invalidRef = BinaryRef(mode: .securityScopedBookmark, bookmarkData: Data([0x00, 0x01]))
@@ -105,6 +149,36 @@ struct ClipboardRepositoryTests {
         #expect(throws: Error.self) {
             _ = try store.resolveURL(from: invalidRef)
         }
+    }
+
+    @Test
+    func filePathReferenceResolvesToURL() throws {
+        let store = FileBackedBinaryStore()
+        let reference = BinaryRef(mode: .filePath, bookmarkData: Data("/tmp/sample.txt".utf8), originalFilename: "sample.txt")
+
+        let url = try store.resolveURL(from: reference)
+        #expect(url == URL(fileURLWithPath: "/tmp/sample.txt"))
+    }
+
+    @Test
+    func storedManagedBinaryUsesFilePathReference() throws {
+        let folderURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+
+        let store = FileBackedBinaryStore(baseFolderURL: folderURL)
+        let reference = try store.storeData(
+            Data("image".utf8),
+            suggestedName: "capture",
+            pathExtension: "png",
+            uti: "public.png"
+        )
+
+        #expect(reference.mode == .filePath)
+        #expect(reference.originalFilename == "capture.png")
+
+        let resolvedURL = try store.resolveURL(from: reference)
+        #expect(FileManager.default.fileExists(atPath: resolvedURL.path))
+        #expect(resolvedURL.lastPathComponent == "capture.png")
     }
 
     private func makeRepository(maxItems: Int) throws -> ClipboardRepository {

@@ -1,4 +1,5 @@
 import ClipboardCore
+import Combine
 import Foundation
 
 @MainActor
@@ -13,10 +14,16 @@ final class QuickPanelViewModel: ObservableObject {
 
     private let repository: ClipboardRepositoryProtocol
     private let copyService: CopyServiceProtocol
+    private var repositoryChangesCancellable: AnyCancellable?
 
     init(repository: ClipboardRepositoryProtocol, copyService: CopyServiceProtocol) {
         self.repository = repository
         self.copyService = copyService
+        repositoryChangesCancellable = NotificationCenter.default
+            .publisher(for: .clipboardRepositoryDidChange, object: repository as AnyObject)
+            .sink { [weak self] _ in
+                self?.reload(resetSearchText: false, preserveSelection: true, clearCopiedFeedback: false)
+            }
     }
 
     var filteredItems: [ClipboardItem] {
@@ -27,16 +34,34 @@ final class QuickPanelViewModel: ObservableObject {
         return items.filter { $0.previewText.localizedCaseInsensitiveContains(query) }
     }
 
-    func reload() {
+    func reload(
+        resetSearchText: Bool = true,
+        preserveSelection: Bool = true,
+        clearCopiedFeedback: Bool = true
+    ) {
         do {
-            searchText = ""
+            let previousSelection = preserveSelection ? selectedItemID : nil
+            if resetSearchText {
+                searchText = ""
+            }
             items = try repository.recent(limit: 100)
-            selectedItemID = items.first?.id
-            copiedItemID = nil
+            if let previousSelection,
+               items.contains(where: { $0.id == previousSelection }) {
+                selectedItemID = previousSelection
+            } else {
+                selectedItemID = items.first?.id
+            }
+            if clearCopiedFeedback {
+                copiedItemID = nil
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func prepareForPresentation() {
+        reload(resetSearchText: true, preserveSelection: false)
     }
 
     func moveSelection(offset: Int) {
