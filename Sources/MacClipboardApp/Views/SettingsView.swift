@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var excludedAppsMessage: String?
     @State private var recordingTarget: RecordingTarget?
     @State private var showClearHistoryConfirmation = false
+    @State private var showLocalLLMInstallInfo = false
 
     private enum RecordingTarget: Equatable {
         case globalHotkey
@@ -26,15 +27,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Shortcuts") {
-                Text("Press Record and type a shortcut like Cmd+Shift+V.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Text("Clipboard Panel")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+            Section {
                 HStack(spacing: 10) {
                     Text(shortcutDescription(settings.hotkeyConfiguration, emptyText: "Not set"))
                         .font(.system(.body, design: .monospaced))
@@ -62,17 +55,13 @@ struct SettingsView: View {
                         stopRecordingInput()
                     }
                 }
+            } header: {
+                Text("Clipboard Panel Shortcut")
+            } footer: {
+                Text("Press Record and type a shortcut like Cmd+Shift+V to open the clipboard panel.")
+            }
 
-                Divider()
-
-                Text("Google Search")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Text("Opens Google Chrome and searches the selected text. Accessibility permission is required.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+            Section {
                 HStack(spacing: 10) {
                     Text(shortcutDescription(settings.googleSearchHotkeyConfiguration, emptyText: "Not set"))
                         .font(.system(.body, design: .monospaced))
@@ -97,17 +86,13 @@ struct SettingsView: View {
                         stopRecordingInput()
                     }
                 }
+            } header: {
+                Text("Google Search Shortcut")
+            } footer: {
+                Text("Opens Google Chrome and searches the selected text. Accessibility permission is required.")
+            }
 
-                Divider()
-
-                Text("Translation")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Text("Shows a local LLM translation popup for the selected text. Accessibility permission is required.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+            Section {
                 HStack(spacing: 10) {
                     Text(shortcutDescription(settings.lookupHotkeyConfiguration, emptyText: "Not set"))
                         .font(.system(.body, design: .monospaced))
@@ -132,12 +117,33 @@ struct SettingsView: View {
                         stopRecordingInput()
                     }
                 }
+            } header: {
+                Text("Translation Shortcut")
+            } footer: {
+                Text("Shows a translation popup for the selected text. Accessibility permission is required.")
+            }
 
+            Section {
+                ForEach(CloudTranslationProvider.allCases, id: \.self) { provider in
+                    cloudProviderRow(provider)
+                }
+            } header: {
+                Text("Translation Engine")
+            } footer: {
+                Text(cloudEngineStatusText)
+            }
+
+            Section {
                 Toggle("Start local model only when needed", isOn: $settings.localLLMAutoStartEnabled)
 
                 HStack(spacing: 10) {
-                    TextField("OpenAI-compatible base URL (auto if empty)", text: $settings.localLLMBaseURL)
-                        .textFieldStyle(.roundedBorder)
+                    TextField(
+                        "Base URL",
+                        text: $settings.localLLMBaseURL,
+                        prompt: Text("OpenAI-compatible base URL (auto if empty)")
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
 
                     Button("Clear") {
                         settings.localLLMBaseURL = ""
@@ -154,15 +160,20 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
 
                     HStack(spacing: 10) {
-                        TextField("Model folder path", text: $settings.localLLMModelPath)
-                            .textFieldStyle(.roundedBorder)
+                        TextField(
+                            "Model folder",
+                            text: $settings.localLLMModelPath,
+                            prompt: Text("Choose a model folder (required for local translation)")
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
 
                         Button("Choose...") {
                             chooseLocalLLMModelFolder()
                         }
 
                         Button("Demo") {
-                            settings.localLLMModelPath = AppSettings.defaultLocalLLMModelPath
+                            settings.localLLMModelPath = AppSettings.demoLocalLLMModelPath
                             settings.localLLMModelBookmarkData = nil
                         }
                     }
@@ -180,13 +191,26 @@ struct SettingsView: View {
                     Text("15 min").tag(900)
                 }
                 .pickerStyle(.segmented)
+            } header: {
+                HStack(spacing: 6) {
+                    Text("Local LLM")
 
-                Divider()
+                    Button {
+                        showLocalLLMInstallInfo = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("How to install and run the local LLM")
+                    .popover(isPresented: $showLocalLLMInstallInfo, arrowEdge: .bottom) {
+                        localLLMInstallInfo
+                    }
+                }
+            } footer: {
+                Text("Used only when no cloud provider above is active.")
+            }
 
-                Text("Quick Panel Keys")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
+            Section {
                 keyBindingRow(
                     title: "Move Up",
                     value: quickPanelShortcutDescription(settings.quickPanelKeyBindings.moveUp),
@@ -209,6 +233,8 @@ struct SettingsView: View {
                         stopRecordingInput()
                     }
                 }
+            } header: {
+                Text("Quick Panel Keys")
             }
 
             Section("Capture") {
@@ -244,7 +270,12 @@ struct SettingsView: View {
                 }
 
                 HStack {
-                    TextField("bundle id (e.g. com.apple.Terminal)", text: $newExcludedBundleID)
+                    TextField(
+                        "Bundle ID",
+                        text: $newExcludedBundleID,
+                        prompt: Text("bundle id (e.g. com.apple.Terminal)")
+                    )
+                    .labelsHidden()
                     Button("Add") {
                         let id = newExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !id.isEmpty else { return }
@@ -439,6 +470,110 @@ struct SettingsView: View {
 
         settings.setExcluded(bundleID: bundleID, enabled: true)
         excludedAppsMessage = "Added \(bundleID)"
+    }
+
+    @ViewBuilder
+    private func cloudProviderRow(_ provider: CloudTranslationProvider) -> some View {
+        let isActive = settings.activeCloudProvider == provider
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(provider.displayName)
+                    .fontWeight(.medium)
+
+                if isActive {
+                    Text("Active")
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.2), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                }
+
+                Spacer()
+
+                Button(isActive ? "使用中" : "使用") {
+                    settings.activeCloudProvider = isActive ? nil : provider
+                }
+                .disabled(!isActive && !settings.hasAPIKey(for: provider))
+            }
+
+            HStack(spacing: 8) {
+                Text("API Key")
+                    .frame(width: 56, alignment: .leading)
+                SecureField(
+                    "API key",
+                    text: apiKeyBinding(provider),
+                    prompt: Text(provider.apiKeyHint)
+                )
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+            }
+
+            HStack(spacing: 8) {
+                Text("Model")
+                    .frame(width: 56, alignment: .leading)
+                TextField(
+                    "Model",
+                    text: modelBinding(provider),
+                    prompt: Text(provider.defaultModel)
+                )
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+            }
+        }
+        .padding(8)
+        .background(
+            isActive ? Color.accentColor.opacity(0.08) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+    }
+
+    private var cloudEngineStatusText: String {
+        if let active = settings.effectiveCloudProvider {
+            return "Active: \(active.displayName). The local LLM is used only when no provider is active."
+        }
+        if let selected = settings.activeCloudProvider, !settings.hasAPIKey(for: selected) {
+            return "\(selected.displayName) is selected but has no API key — using the local LLM."
+        }
+        return "No cloud provider active — using the local LLM."
+    }
+
+    private func apiKeyBinding(_ provider: CloudTranslationProvider) -> Binding<String> {
+        Binding(
+            get: { settings.cloudTranslationAPIKeys[provider] ?? "" },
+            set: { settings.cloudTranslationAPIKeys[provider] = $0 }
+        )
+    }
+
+    private func modelBinding(_ provider: CloudTranslationProvider) -> Binding<String> {
+        Binding(
+            get: { settings.cloudTranslationModels[provider] ?? "" },
+            set: { settings.cloudTranslationModels[provider] = $0 }
+        )
+    }
+
+    private var localLLMInstallInfo: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Local LLM setup")
+                .font(.headline)
+
+            Text("The local translator runs an OpenAI-compatible server on your Mac (Apple Silicon recommended). It is used whenever no cloud provider above is active.")
+
+            Text("Option A — Bundled MLX runtime")
+                .fontWeight(.semibold)
+            Text("1. Download an MLX-format model folder (e.g. an MLX 4-bit translation model from Hugging Face).\n2. Click \"Choose...\" and select that model folder.\n3. The app starts its managed server on 127.0.0.1:11435 automatically when you translate.")
+
+            Text("Option B — Your own local server")
+                .fontWeight(.semibold)
+            Text("Run an OpenAI-compatible server such as LM Studio (port 1234) or Ollama (port 11434). Leave the base URL empty to auto-detect, or set it explicitly.")
+
+            Text("Notes")
+                .fontWeight(.semibold)
+            Text("First load can take 30–90 seconds while the model loads into memory. The model unloads after the idle timeout to free memory.")
+        }
+        .font(.caption)
+        .padding(16)
+        .frame(width: 360, alignment: .leading)
     }
 
     private func chooseLocalLLMModelFolder() {

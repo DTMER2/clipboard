@@ -45,3 +45,6 @@ build/
 # Local editor settings
 .vscode/
 .idea/
+
+# Local LLM runtime (Python venv, kept under Application Support at runtime — never commit)
+LocalLLMRuntime/

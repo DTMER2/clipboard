@@ -612,6 +612,15 @@ private final class LocalLLMRuntimeManager {
             return configured
         }
 
+        // Prefer the app-managed runtime venv (where mlx_lm is installed). A bare
+        // system python generally lacks the MLX packages, so it must not win here.
+        let managedVenvPython = localLLMRuntimeDirectory()
+            .appendingPathComponent("bin/python")
+            .path
+        if FileManager.default.isExecutableFile(atPath: managedVenvPython) {
+            return managedVenvPython
+        }
+
         let candidates = [
             "/usr/local/bin/python3",
             "/opt/homebrew/bin/python3",
@@ -930,31 +939,35 @@ private struct LocalLLMClient {
         return content
     }
 
-    private func chatRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
+    static func translationUserPrompt(for text: String, expectsJapanese: Bool) -> String {
         let targetLanguage = expectsJapanese ? "Japanese" : "English"
+        return """
+        You are a precise translation engine. Return only the final \(targetLanguage) translation.
+        Translate every part of the selected text faithfully without omitting, summarizing, or adding content.
+        Preserve negation, comparison, causality, tense, modality, treatment choices, efficacy/inefficacy, ability/inability, interactions, and the most-likely-reason structure.
+        Do not confuse drug efficacy with ability to use a drug.
+        Keep the subject, predicate, object, and modifiers attached to the same concepts as in the source.
+        For a single word or short term, return only the single best dictionary translation.
+        Preserve paragraph breaks, list markers, numbering, symbols, URLs, code-like text, and technical terms.
+        If a name, abbreviation, formula, or symbol should remain unchanged, copy it unchanged.
+        Preserve existing target-language glosses in parentheses as-is. Do not add readings, furigana, or explanatory parentheses.
+        Do not continue, repeat, explain, label, list alternatives, or quote the source text.
+
+        Translate all of the following selected text into natural \(targetLanguage).
+        Keep the same scope and structure as the source. Output only the translated text and stop immediately after it.
+
+        \(text)
+        """
+    }
+
+    private func chatRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
         let singleTerm = Self.isSingleTerm(text)
         return [
             "model": endpoint.model,
             "messages": [
                 [
                     "role": "user",
-                    "content": """
-                    You are a precise translation engine. Return only the final \(targetLanguage) translation.
-                    Translate every part of the selected text faithfully without omitting, summarizing, or adding content.
-                    Preserve negation, comparison, causality, tense, modality, treatment choices, efficacy/inefficacy, ability/inability, interactions, and the most-likely-reason structure.
-                    Do not confuse drug efficacy with ability to use a drug.
-                    Keep the subject, predicate, object, and modifiers attached to the same concepts as in the source.
-                    For a single word or short term, return only the single best dictionary translation.
-                    Preserve paragraph breaks, list markers, numbering, symbols, URLs, code-like text, and technical terms.
-                    If a name, abbreviation, formula, or symbol should remain unchanged, copy it unchanged.
-                    Preserve existing target-language glosses in parentheses as-is. Do not add readings, furigana, or explanatory parentheses.
-                    Do not continue, repeat, explain, label, list alternatives, or quote the source text.
-
-                    Translate all of the following selected text into natural \(targetLanguage).
-                    Keep the same scope and structure as the source. Output only the translated text and stop immediately after it.
-
-                    \(text)
-                    """
+                    "content": Self.translationUserPrompt(for: text, expectsJapanese: expectsJapanese)
                 ]
             ],
             "temperature": 0,
@@ -1001,7 +1014,7 @@ private struct LocalLLMClient {
         """
     }
 
-    private static func estimatedTranslationTokens(for value: String) -> Int {
+    static func estimatedTranslationTokens(for value: String) -> Int {
         if isSingleTerm(value) {
             return 32
         }
@@ -1031,7 +1044,7 @@ private struct LocalLLMClient {
         return sequences
     }
 
-    private static func normalizeTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
+    static func normalizeTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
         var normalized = value
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -1056,7 +1069,7 @@ private struct LocalLLMClient {
         return normalized.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func normalizePartialTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
+    static func normalizePartialTranslation(_ value: String, sourceText: String, expectsJapanese: Bool) -> String {
         var normalized = value
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
@@ -1170,23 +1183,33 @@ private struct LocalLLMClient {
         }
     }
 
-    private static func shouldTranslateToJapanese(_ value: String) -> Bool {
-        let japaneseCharacterCount = value.unicodeScalars.filter { scalar in
-            (0x3040...0x30FF).contains(Int(scalar.value)) ||
-                (0x3400...0x9FFF).contains(Int(scalar.value)) ||
+    static func shouldTranslateToJapanese(_ value: String) -> Bool {
+        // Spec: a Japanese selection is translated to English; every other
+        // language is translated to Japanese.
+        // Hiragana/Katakana are unique to Japanese, so they are the strongest
+        // and most reliable signal that the source is Japanese.
+        let hasKana = value.unicodeScalars.contains { scalar in
+            (0x3040...0x30FF).contains(Int(scalar.value))
+        }
+        if hasKana {
+            return false
+        }
+
+        // No kana. Kanji alone is ambiguous (shared with Chinese); treat
+        // kanji-dominant text with little Latin as Japanese. Anything else
+        // (English, other scripts, symbols) is translated to Japanese.
+        let kanjiCount = value.unicodeScalars.filter { scalar in
+            (0x3400...0x9FFF).contains(Int(scalar.value)) ||
                 (0xF900...0xFAFF).contains(Int(scalar.value))
         }.count
         let asciiLetterCount = value.unicodeScalars.filter { scalar in
             (65...90).contains(Int(scalar.value)) || (97...122).contains(Int(scalar.value))
         }.count
 
-        if asciiLetterCount == 0 {
+        if kanjiCount > 0 && asciiLetterCount < kanjiCount * 2 {
             return false
         }
-        if japaneseCharacterCount == 0 {
-            return true
-        }
-        return asciiLetterCount >= japaneseCharacterCount * 2
+        return true
     }
 
     private static func containsASCIILetter(_ value: String) -> Bool {
@@ -1271,6 +1294,219 @@ private struct LocalLLMClient {
     }
 }
 
+private enum CloudTranslationError: LocalizedError {
+    case missingAPIKey(CloudTranslationProvider)
+    case requestFailed(provider: CloudTranslationProvider, status: Int, message: String?)
+    case emptyResponse(CloudTranslationProvider)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey(let provider):
+            return "No API key is configured for \(provider.displayName)."
+        case .requestFailed(let provider, let status, let message):
+            if let message, !message.isEmpty {
+                return "\(provider.displayName) request failed (HTTP \(status)): \(message)"
+            }
+            return "\(provider.displayName) request failed (HTTP \(status))."
+        case .emptyResponse(let provider):
+            return "\(provider.displayName) returned an empty translation."
+        }
+    }
+}
+
+private enum CloudTranslationManager {
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 180
+        return URLSession(configuration: configuration)
+    }()
+
+    static func translate(
+        provider: CloudTranslationProvider,
+        apiKey: String,
+        model: String,
+        text: String,
+        onPartialTranslation: TranslationPartialHandler?
+    ) async throws -> LocalTranslationResult {
+        guard !apiKey.isEmpty else {
+            throw CloudTranslationError.missingAPIKey(provider)
+        }
+        let client = CloudTranslationClient(provider: provider, apiKey: apiKey, model: model, session: session)
+        let translated = try await client.translate(text: text, onPartialTranslation: onPartialTranslation)
+        return LocalTranslationResult(text: translated, modelLabel: "\(provider.displayName) · \(model)")
+    }
+}
+
+private struct CloudTranslationClient {
+    let provider: CloudTranslationProvider
+    let apiKey: String
+    let model: String
+    let session: URLSession
+
+    func translate(text: String, onPartialTranslation: TranslationPartialHandler?) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SelectedTextLookupError.emptySelection
+        }
+
+        let expectsJapanese = LocalLLMClient.shouldTranslateToJapanese(trimmed)
+        let prompt = LocalLLMClient.translationUserPrompt(for: trimmed, expectsJapanese: expectsJapanese)
+        let request = try makeRequest(prompt: prompt, sourceText: trimmed)
+
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw CloudTranslationError.requestFailed(provider: provider, status: -1, message: nil)
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            let message = try? await Self.collectErrorMessage(from: bytes)
+            throw CloudTranslationError.requestFailed(provider: provider, status: httpResponse.statusCode, message: message)
+        }
+
+        var rawContent = ""
+        var lastEmittedContent = ""
+
+        do {
+            for try await rawLine in bytes.lines {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard line.hasPrefix("data:") else { continue }
+
+                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !payload.isEmpty else { continue }
+                if payload == "[DONE]" { break }
+
+                guard let data = payload.data(using: .utf8),
+                      let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    continue
+                }
+
+                guard let delta = extractDelta(from: root), !delta.isEmpty else { continue }
+                rawContent.append(delta)
+
+                let partial = LocalLLMClient.normalizePartialTranslation(
+                    rawContent,
+                    sourceText: trimmed,
+                    expectsJapanese: expectsJapanese
+                )
+                if !partial.isEmpty && partial != lastEmittedContent {
+                    await onPartialTranslation?(partial)
+                    lastEmittedContent = partial
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if !lastEmittedContent.isEmpty {
+                return lastEmittedContent
+            }
+            throw error
+        }
+
+        let content = LocalLLMClient.normalizeTranslation(rawContent, sourceText: trimmed, expectsJapanese: expectsJapanese)
+        if content.isEmpty {
+            if !lastEmittedContent.isEmpty { return lastEmittedContent }
+            throw CloudTranslationError.emptyResponse(provider)
+        }
+
+        if content != lastEmittedContent {
+            await onPartialTranslation?(content)
+        }
+        return content
+    }
+
+    private func makeRequest(prompt: String, sourceText: String) throws -> URLRequest {
+        let maxTokens = LocalLLMClient.estimatedTranslationTokens(for: sourceText)
+
+        switch provider {
+        case .openAI:
+            var request = URLRequest(url: URL(string: "https://api.openai.com/v1/chat/completions")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "messages": [["role": "user", "content": prompt]],
+                "temperature": 0,
+                "max_tokens": maxTokens,
+                "stream": true
+            ])
+            return request
+
+        case .claude:
+            var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            // Omit `temperature`: current Claude models (e.g. Opus 4.8) reject it.
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "model": model,
+                "max_tokens": maxTokens,
+                "stream": true,
+                "messages": [["role": "user", "content": prompt]]
+            ])
+            return request
+
+        case .google:
+            let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+            let urlString = "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):streamGenerateContent?alt=sse"
+            var request = URLRequest(url: URL(string: urlString)!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 60
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            request.httpBody = try JSONSerialization.data(withJSONObject: [
+                "contents": [["role": "user", "parts": [["text": prompt]]]],
+                "generationConfig": ["temperature": 0, "maxOutputTokens": maxTokens]
+            ])
+            return request
+        }
+    }
+
+    private func extractDelta(from root: [String: Any]) -> String? {
+        switch provider {
+        case .openAI:
+            guard let choices = root["choices"] as? [[String: Any]],
+                  let first = choices.first,
+                  let delta = first["delta"] as? [String: Any],
+                  let content = delta["content"] as? String else {
+                return nil
+            }
+            return content
+
+        case .claude:
+            guard let type = root["type"] as? String, type == "content_block_delta",
+                  let delta = root["delta"] as? [String: Any],
+                  let text = delta["text"] as? String else {
+                return nil
+            }
+            return text
+
+        case .google:
+            guard let candidates = root["candidates"] as? [[String: Any]],
+                  let first = candidates.first,
+                  let content = first["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]] else {
+                return nil
+            }
+            let text = parts.compactMap { $0["text"] as? String }.joined()
+            return text.isEmpty ? nil : text
+        }
+    }
+
+    private static func collectErrorMessage(from bytes: URLSession.AsyncBytes) async throws -> String {
+        var collected = ""
+        for try await line in bytes.lines {
+            collected.append(line)
+            collected.append("\n")
+            if collected.count > 2000 { break }
+        }
+        return collected.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 private enum TranslationPhase: Equatable {
     case idle
     case loading(String)
@@ -1293,7 +1529,7 @@ private final class TranslationViewModel: ObservableObject {
         lastSettings = settings
         selectedText = context.text
         modelLabel = nil
-        phase = .loading("Preparing local LLM...")
+        phase = .loading(Self.initialLoadingMessage(for: settings))
         startTranslation(settings: settings)
     }
 
@@ -1301,8 +1537,15 @@ private final class TranslationViewModel: ObservableObject {
         guard let lastSettings else { return }
         activeTask?.cancel()
         modelLabel = nil
-        phase = .loading("Preparing local LLM...")
+        phase = .loading(Self.initialLoadingMessage(for: lastSettings))
         startTranslation(settings: lastSettings)
+    }
+
+    private static func initialLoadingMessage(for settings: AppSettings) -> String {
+        if let provider = settings.effectiveCloudProvider {
+            return "Translating with \(provider.displayName)..."
+        }
+        return "Preparing local LLM..."
     }
 
     func cancel() {
@@ -1318,25 +1561,47 @@ private final class TranslationViewModel: ObservableObject {
 
     private func startTranslation(settings: AppSettings) {
         let text = selectedText
+        let cloudProvider = settings.effectiveCloudProvider
+        let cloudAPIKey = cloudProvider.map { settings.apiKey(for: $0) } ?? ""
+        let cloudModel = cloudProvider.map { settings.model(for: $0) } ?? ""
+
         activeTask = Task { [weak self] in
-            let progressTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                self?.updateLoadingMessage("Starting local MLX server...")
-                try? await Task.sleep(for: .seconds(22))
-                self?.updateLoadingMessage("Loading model into memory...")
-                try? await Task.sleep(for: .seconds(45))
-                self?.updateLoadingMessage("Still loading local model...")
+            let progressTask: Task<Void, Never>?
+            if cloudProvider == nil {
+                progressTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(8))
+                    self?.updateLoadingMessage("Starting local MLX server...")
+                    try? await Task.sleep(for: .seconds(22))
+                    self?.updateLoadingMessage("Loading model into memory...")
+                    try? await Task.sleep(for: .seconds(45))
+                    self?.updateLoadingMessage("Still loading local model...")
+                }
+            } else {
+                progressTask = nil
             }
-            defer { progressTask.cancel() }
+            defer { progressTask?.cancel() }
 
             do {
-                let result = try await LocalLLMRuntimeManager.shared.translate(
-                    text: text,
-                    settings: settings,
-                    onPartialTranslation: { [weak self] partialText in
-                        self?.updateStreamingText(partialText)
-                    }
-                )
+                let result: LocalTranslationResult
+                if let cloudProvider {
+                    result = try await CloudTranslationManager.translate(
+                        provider: cloudProvider,
+                        apiKey: cloudAPIKey,
+                        model: cloudModel,
+                        text: text,
+                        onPartialTranslation: { [weak self] partialText in
+                            self?.updateStreamingText(partialText)
+                        }
+                    )
+                } else {
+                    result = try await LocalLLMRuntimeManager.shared.translate(
+                        text: text,
+                        settings: settings,
+                        onPartialTranslation: { [weak self] partialText in
+                            self?.updateStreamingText(partialText)
+                        }
+                    )
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self?.modelLabel = result.modelLabel

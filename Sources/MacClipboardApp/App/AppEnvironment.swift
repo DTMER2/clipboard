@@ -158,8 +158,9 @@ final class AppEnvironment: ObservableObject {
 
     func start() {
         captureService.startMonitoring()
-        listViewModel.refresh()
-        quickPanelViewModel.reload()
+        // View models populate lazily when their UI becomes visible (see
+        // ClipboardListViewModel.setActive / QuickPanelViewModel.prepareForPresentation),
+        // so we avoid materialising the full history at launch while nothing is shown.
         applyHotkey(settings.hotkeyConfiguration)
         applyLookupHotkey(settings.lookupHotkeyConfiguration)
         applyGoogleSearchHotkey(settings.googleSearchHotkeyConfiguration)
@@ -171,7 +172,11 @@ final class AppEnvironment: ObservableObject {
 
     func presentQuickPanel() {
         if quickPanelController == nil {
-            quickPanelController = QuickPanelWindowController(viewModel: quickPanelViewModel, settings: settings)
+            let controller = QuickPanelWindowController(viewModel: quickPanelViewModel, settings: settings)
+            controller.onVisibilityChanged = { [weak self] isVisible in
+                self?.notchAirDropController.setInAppDragReceptive(isVisible)
+            }
+            quickPanelController = controller
         }
         quickPanelViewModel.prepareForPresentation()
         quickPanelController?.show()

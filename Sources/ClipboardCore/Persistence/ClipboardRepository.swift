@@ -126,13 +126,16 @@ public final class ClipboardRepository: ClipboardRepositoryProtocol {
     }
 
     private func trimUnpinnedHistoryIfNeeded() throws {
-        let unpinned = try context.fetch(unpinnedFetchDescriptor(limit: nil, newestFirst: false))
-        guard unpinned.count > maxHistoryItems else {
+        // Count cheaply first; only the overflow (usually one item) is materialised.
+        // This runs on every capture, so avoid fetching the whole unpinned history.
+        let unpinnedCount = try context.fetchCount(unpinnedFetchDescriptor(limit: nil, newestFirst: false))
+        guard unpinnedCount > maxHistoryItems else {
             return
         }
 
-        let overflow = unpinned.count - maxHistoryItems
-        for item in unpinned.prefix(overflow) {
+        let overflow = unpinnedCount - maxHistoryItems
+        let oldestUnpinned = try context.fetch(unpinnedFetchDescriptor(limit: overflow, newestFirst: false))
+        for item in oldestUnpinned {
             context.delete(item)
         }
     }

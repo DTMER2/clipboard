@@ -74,7 +74,11 @@ public final class AppSettings: ObservableObject {
         carbonModifiers: UInt32(controlKey) | UInt32(optionKey)
     )
 
-    public static let defaultLocalLLMModelPath = "/Users/demo/Models/translategemma-12b-it-4bit"
+    /// Initial value is empty ("ask"): the user must pick a model folder via Choose...
+    /// instead of starting from a personal absolute path.
+    public static let defaultLocalLLMModelPath = ""
+    /// Placeholder path used only by the "Demo" button for App Store screenshots.
+    public static let demoLocalLLMModelPath = "/Users/demo/Models/translategemma-12b-it-4bit"
     private static let legacyTranslateGemmaLocalLLMModelPath = "/Users/yamadatarou/local_model/translategemma-12b-it-4bit"
     private static let legacyLocalLLMModelParentPath = "/Users/yamadatarou/local_model"
     private static let legacyQwenLocalLLMModelPath = "/Users/yamadatarou/local_model/Qwen3-4B-Instruct-2507-4bit"
@@ -165,6 +169,54 @@ public final class AppSettings: ObservableObject {
         didSet { userDefaults.set(localLLMIdleTimeoutSeconds, forKey: Keys.localLLMIdleTimeoutSeconds) }
     }
 
+    /// Currently active cloud translation provider, or `nil` to use the local LLM.
+    @Published public var activeCloudProvider: CloudTranslationProvider? {
+        didSet {
+            if let activeCloudProvider {
+                userDefaults.set(activeCloudProvider.rawValue, forKey: Keys.activeCloudProvider)
+            } else {
+                userDefaults.removeObject(forKey: Keys.activeCloudProvider)
+            }
+        }
+    }
+
+    /// Model name per provider (editable; falls back to the provider default when empty).
+    @Published public var cloudTranslationModels: [CloudTranslationProvider: String] {
+        didSet {
+            for provider in CloudTranslationProvider.allCases {
+                userDefaults.set(cloudTranslationModels[provider] ?? "", forKey: provider.modelDefaultsKey)
+            }
+        }
+    }
+
+    /// API keys per provider, mirrored to the Keychain (never written to UserDefaults).
+    @Published public var cloudTranslationAPIKeys: [CloudTranslationProvider: String] {
+        didSet {
+            for provider in CloudTranslationProvider.allCases {
+                KeychainStore.set(cloudTranslationAPIKeys[provider], for: provider.keychainAccount)
+            }
+        }
+    }
+
+    public func model(for provider: CloudTranslationProvider) -> String {
+        let configured = (cloudTranslationModels[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return configured.isEmpty ? provider.defaultModel : configured
+    }
+
+    public func apiKey(for provider: CloudTranslationProvider) -> String {
+        (cloudTranslationAPIKeys[provider] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func hasAPIKey(for provider: CloudTranslationProvider) -> Bool {
+        !apiKey(for: provider).isEmpty
+    }
+
+    /// The provider that should actually handle translation, or `nil` for the local LLM.
+    public var effectiveCloudProvider: CloudTranslationProvider? {
+        guard let activeCloudProvider, hasAPIKey(for: activeCloudProvider) else { return nil }
+        return activeCloudProvider
+    }
+
     @Published public private(set) var lastSeenWelcomeGuideVersion: Int {
         didSet {
             userDefaults.set(lastSeenWelcomeGuideVersion, forKey: Keys.lastSeenWelcomeGuideVersion)
@@ -184,6 +236,7 @@ public final class AppSettings: ObservableObject {
         static let localLLMModelBookmarkData = "settings.localLLMModelBookmarkData"
         static let localLLMAutoStartEnabled = "settings.localLLMAutoStartEnabled"
         static let localLLMIdleTimeoutSeconds = "settings.localLLMIdleTimeoutSeconds"
+        static let activeCloudProvider = "settings.activeCloudProvider"
         static let lastSeenWelcomeGuideVersion = "settings.lastSeenWelcomeGuideVersion"
         static let legacyHasSeenWelcomeGuide = "settings.hasSeenWelcomeGuide"
     }
@@ -256,6 +309,21 @@ public final class AppSettings: ObservableObject {
         self.localLLMIdleTimeoutSeconds = [60, 180, 300, 600, 900].contains(storedIdleTimeout)
             ? storedIdleTimeout
             : 600
+
+        if let rawProvider = userDefaults.string(forKey: Keys.activeCloudProvider) {
+            self.activeCloudProvider = CloudTranslationProvider(rawValue: rawProvider)
+        } else {
+            self.activeCloudProvider = nil
+        }
+
+        var models: [CloudTranslationProvider: String] = [:]
+        var apiKeys: [CloudTranslationProvider: String] = [:]
+        for provider in CloudTranslationProvider.allCases {
+            models[provider] = userDefaults.string(forKey: provider.modelDefaultsKey) ?? ""
+            apiKeys[provider] = KeychainStore.string(for: provider.keychainAccount) ?? ""
+        }
+        self.cloudTranslationModels = models
+        self.cloudTranslationAPIKeys = apiKeys
 
         if userDefaults.object(forKey: Keys.lastSeenWelcomeGuideVersion) != nil {
             self.lastSeenWelcomeGuideVersion = userDefaults.integer(forKey: Keys.lastSeenWelcomeGuideVersion)

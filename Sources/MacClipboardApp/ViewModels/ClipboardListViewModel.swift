@@ -11,6 +11,7 @@ final class ClipboardListViewModel: ObservableObject {
     private let repository: ClipboardRepositoryProtocol
     private let copyService: CopyServiceProtocol
     private var repositoryChangesCancellable: AnyCancellable?
+    private var isActive = false
 
     init(repository: ClipboardRepositoryProtocol, copyService: CopyServiceProtocol) {
         self.repository = repository
@@ -18,8 +19,22 @@ final class ClipboardListViewModel: ObservableObject {
         repositoryChangesCancellable = NotificationCenter.default
             .publisher(for: .clipboardRepositoryDidChange, object: repository as AnyObject)
             .sink { [weak self] _ in
-                self?.refresh()
+                guard let self, self.isActive else { return }
+                self.refresh()
             }
+    }
+
+    /// Keeps the fetched item list materialised only while the menu UI is visible.
+    /// When hidden, the array is released so this resident app does not retain the
+    /// full history (text content included) at idle.
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+        if active {
+            refresh()
+        } else {
+            items = []
+        }
     }
 
     var filteredItems: [ClipboardItem] {

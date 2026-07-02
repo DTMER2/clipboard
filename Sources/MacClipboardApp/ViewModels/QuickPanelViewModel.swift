@@ -15,6 +15,7 @@ final class QuickPanelViewModel: ObservableObject {
     private let repository: ClipboardRepositoryProtocol
     private let copyService: CopyServiceProtocol
     private var repositoryChangesCancellable: AnyCancellable?
+    private var isActive = false
 
     init(repository: ClipboardRepositoryProtocol, copyService: CopyServiceProtocol) {
         self.repository = repository
@@ -22,7 +23,8 @@ final class QuickPanelViewModel: ObservableObject {
         repositoryChangesCancellable = NotificationCenter.default
             .publisher(for: .clipboardRepositoryDidChange, object: repository as AnyObject)
             .sink { [weak self] _ in
-                self?.reload(resetSearchText: false, preserveSelection: true, clearCopiedFeedback: false)
+                guard let self, self.isActive else { return }
+                self.reload(resetSearchText: false, preserveSelection: true, clearCopiedFeedback: false)
             }
     }
 
@@ -61,7 +63,18 @@ final class QuickPanelViewModel: ObservableObject {
     }
 
     func prepareForPresentation() {
+        isActive = true
         reload(resetSearchText: true, preserveSelection: false)
+    }
+
+    /// Releases the materialised item list once the panel is dismissed so the
+    /// resident app does not retain the history (text content included) at idle.
+    func setInactive() {
+        guard isActive else { return }
+        isActive = false
+        items = []
+        selectedItemID = nil
+        copiedItemID = nil
     }
 
     func moveSelection(offset: Int) {

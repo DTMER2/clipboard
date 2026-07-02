@@ -18,6 +18,11 @@ final class NotchAirDropController: NSObject {
     private var screenObserver: NSObjectProtocol?
     private var mouseEventMonitors: [Any] = []
     private var mouseDownLocation: NSPoint?
+    /// While an in-app drag (e.g. from the quick panel) is possible, the drop
+    /// windows must accept dragging even though the app's own drag session does
+    /// not generate the global/local mouse events that normally toggle
+    /// `ignoresMouseEvents`. This flag forces the drop windows receptive.
+    private var isInAppDragReceptive = false
 
     override init() {
         super.init()
@@ -63,6 +68,16 @@ final class NotchAirDropController: NSObject {
         update(window: window, isExpanded: false)
     }
 
+    /// Makes the notch drop windows receptive to drags that originate inside
+    /// this app (which bypass the mouse-event monitors). Called while the quick
+    /// panel is visible so its rows can be dropped onto the AirDrop notch.
+    func setInAppDragReceptive(_ receptive: Bool) {
+        isInAppDragReceptive = receptive
+        for window in dropWindows {
+            window.ignoresMouseEvents = receptive ? false : !window.dropView.isExpanded
+        }
+    }
+
     func sendViaAirDrop(_ fileURLs: [URL], from window: NotchAirDropWindow) {
         guard !fileURLs.isEmpty else {
             collapse(window: window)
@@ -86,6 +101,12 @@ final class NotchAirDropController: NSObject {
             window.setFrame(activationFrame(for: screen), display: false)
             window.orderFrontRegardless()
             return window
+        }
+
+        // Preserve receptivity across screen reconfiguration so an open quick
+        // panel can still drop onto freshly rebuilt notch windows.
+        if isInAppDragReceptive {
+            setInAppDragReceptive(true)
         }
     }
 
@@ -145,6 +166,7 @@ final class NotchAirDropController: NSObject {
     }
 
     private func updateMousePassthrough(for location: NSPoint) {
+        guard !isInAppDragReceptive else { return }
         guard let mouseDownLocation,
               hypot(location.x - mouseDownLocation.x, location.y - mouseDownLocation.y) > 8 else {
             return
@@ -157,6 +179,7 @@ final class NotchAirDropController: NSObject {
     }
 
     private func restoreMousePassthroughForCollapsedWindows() {
+        guard !isInAppDragReceptive else { return }
         for window in dropWindows where !window.dropView.isExpanded {
             window.ignoresMouseEvents = true
         }

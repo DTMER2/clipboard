@@ -71,7 +71,10 @@ struct MenuBarContentView: View {
         .padding(12)
         .frame(width: 460, height: 380)
         .onAppear {
-            viewModel.refresh()
+            viewModel.setActive(true)
+        }
+        .onDisappear {
+            viewModel.setActive(false)
         }
     }
 

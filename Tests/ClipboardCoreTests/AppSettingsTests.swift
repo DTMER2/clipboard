@@ -42,7 +42,7 @@ struct AppSettingsTests {
 
         #expect(settings.localLLMBaseURL == "")
         #expect(settings.localLLMModelPath == AppSettings.defaultLocalLLMModelPath)
-        #expect(settings.localLLMModelPath == "/Users/demo/Models/translategemma-12b-it-4bit")
+        #expect(settings.localLLMModelPath == "")
         #expect(settings.localLLMAutoStartEnabled == true)
         #expect(settings.localLLMIdleTimeoutSeconds == 600)
     }

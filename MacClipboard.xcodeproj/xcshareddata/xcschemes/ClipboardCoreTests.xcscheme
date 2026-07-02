@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "2620"
+   LastUpgradeVersion = "1600"
    version = "1.3">
    <BuildAction
       parallelizeBuildables = "YES"
@@ -14,9 +14,9 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "EE7A84EF9C7412446079CBD2"
-               BuildableName = "MacClipboard.app"
-               BlueprintName = "MacClipboard"
+               BlueprintIdentifier = "3EDFAEDA844715B76FE35C87"
+               BuildableName = "MacClipboardApp.app"
+               BlueprintName = "MacClipboardApp"
                ReferencedContainer = "container:MacClipboard.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "883EDD43F768730CFB12C403"
+               BlueprintIdentifier = "D573A1C2F478D22D8253E510"
                BuildableName = "ClipboardCoreTests.xctest"
                BlueprintName = "ClipboardCoreTests"
                ReferencedContainer = "container:MacClipboard.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "883EDD43F768730CFB12C403"
+               BlueprintIdentifier = "D573A1C2F478D22D8253E510"
                BuildableName = "ClipboardCoreTests.xctest"
                BlueprintName = "ClipboardCoreTests"
                ReferencedContainer = "container:MacClipboard.xcodeproj">

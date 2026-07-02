@@ -11,6 +11,8 @@ struct QuickPanelView: View {
     @ObservedObject var settings: AppSettings
     @State private var keyMonitor: Any?
     @State private var hoveredImageItemID: UUID?
+    @State private var isPointerInsidePreviewPopover = false
+    @State private var previewDismissTask: Task<Void, Never>?
     @State private var imagePreviewCache: [UUID: NSImage] = [:]
     @State private var previewLoadingItemIDs: Set<UUID> = []
     @State private var previewUnavailableItemIDs: Set<UUID> = []
@@ -70,7 +72,10 @@ struct QuickPanelView: View {
         .onDisappear {
             removeKeyMonitor()
             hoveredImageItemID = nil
+            isPointerInsidePreviewPopover = false
+            cancelPreviewDismiss()
             cancelPreviewTasks()
+            releasePreviewCaches()
         }
         .onChange(of: viewModel.selectedItemID) { _, _ in
             guard viewModel.copiedItemID == nil else { return }
@@ -82,6 +87,8 @@ struct QuickPanelView: View {
                 return
             }
             self.hoveredImageItemID = nil
+            isPointerInsidePreviewPopover = false
+            cancelPreviewDismiss()
         }
         .onMoveCommand { direction in
             switch direction {
@@ -127,7 +134,7 @@ struct QuickPanelView: View {
         let isSelected = viewModel.selectedItemID == item.id
         let backgroundFill = rowBackgroundFill(isCopied: isCopied, isSelected: isSelected)
 
-        Button {
+        let rowButton = Button {
             viewModel.selectedItemID = item.id
             viewModel.copy(item: item)
         } label: {
@@ -168,10 +175,14 @@ struct QuickPanelView: View {
         .background(
             ImagePreviewPopoverPresenter(
                 isPresented: hoveredImageItemID == item.id && isPreviewable(item),
-                content: previewPopoverContent(for: item)
+                content: previewPopoverContent(for: item),
+                onHoverChanged: { handlePopoverHover(isHovering: $0) },
+                makeItemProvider: { makeDragProvider(for: item) }
             )
         )
         .disabled(viewModel.copiedItemID != nil)
+
+        rowButton
     }
 
     private var panelBackground: some View {
@@ -201,17 +212,45 @@ struct QuickPanelView: View {
     private func updateImagePreviewHover(isHovering: Bool, item: ClipboardItem) {
         guard isPreviewable(item) else {
             if isHovering {
-                hoveredImageItemID = nil
+                schedulePreviewDismiss()
             }
             return
         }
 
         if isHovering {
+            cancelPreviewDismiss()
             hoveredImageItemID = item.id
             loadPreviewImageIfNeeded(for: item)
         } else if hoveredImageItemID == item.id {
+            schedulePreviewDismiss()
+        }
+    }
+
+    /// Keeps the preview popover alive while the pointer is over it so it can be
+    /// used as a drag source. Called back from the popover content's hover.
+    private func handlePopoverHover(isHovering: Bool) {
+        isPointerInsidePreviewPopover = isHovering
+        if isHovering {
+            cancelPreviewDismiss()
+        } else {
+            schedulePreviewDismiss()
+        }
+    }
+
+    /// Dismisses the popover after a short grace period, letting the pointer
+    /// travel the gap between a row and its popover without it disappearing.
+    private func schedulePreviewDismiss() {
+        previewDismissTask?.cancel()
+        previewDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, !isPointerInsidePreviewPopover else { return }
             hoveredImageItemID = nil
         }
+    }
+
+    private func cancelPreviewDismiss() {
+        previewDismissTask?.cancel()
+        previewDismissTask = nil
     }
 
     private func isPreviewable(_ item: ClipboardItem) -> Bool {
@@ -220,6 +259,40 @@ struct QuickPanelView: View {
             return item.binaryRef != nil
         case .text:
             return false
+        }
+    }
+
+    /// Builds a file-backed drag payload for an image/file row. For app-owned
+    /// files (screenshots) the on-disk URL is vended directly; security-scoped
+    /// bookmarks are copied to a temporary file first so the destination can
+    /// read the bytes without holding the security scope.
+    private func makeDragProvider(for item: ClipboardItem) -> NSItemProvider? {
+        guard let binaryRef = item.binaryRef,
+              let sourceURL = try? FileBackedBinaryStore().resolveURL(from: binaryRef) else {
+            return nil
+        }
+
+        switch binaryRef.mode {
+        case .filePath:
+            guard FileManager.default.fileExists(atPath: sourceURL.path) else { return nil }
+            return NSItemProvider(contentsOf: sourceURL)
+        case .securityScopedBookmark:
+            let accessGranted = sourceURL.startAccessingSecurityScopedResource()
+            defer {
+                if accessGranted {
+                    sourceURL.stopAccessingSecurityScopedResource()
+                }
+            }
+            let tempDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ClipboardAirDrop-\(UUID().uuidString)", isDirectory: true)
+            let tempURL = tempDirectory.appendingPathComponent(sourceURL.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceURL, to: tempURL)
+                return NSItemProvider(contentsOf: tempURL)
+            } catch {
+                return nil
+            }
         }
     }
 
@@ -304,6 +377,15 @@ struct QuickPanelView: View {
         previewTasks.values.forEach { $0.cancel() }
         previewTasks.removeAll()
         previewLoadingItemIDs.removeAll()
+    }
+
+    /// Releases the accumulated preview thumbnails when the panel is dismissed.
+    /// The popover only ever shows a single hovered image, so retaining the full
+    /// cache for the lifetime of the (persistently held) window controller would
+    /// leak memory in this always-resident app. Images reload cheaply on hover.
+    private func releasePreviewCaches() {
+        imagePreviewCache.removeAll()
+        previewUnavailableItemIDs.removeAll()
     }
 
     nonisolated private static func makeDirectPreviewImageData(kind: ClipboardItemKind, binaryRef: BinaryRef, uti: String?) async -> Data? {
@@ -496,6 +578,8 @@ struct QuickPanelView: View {
 private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
     let isPresented: Bool
     let content: ImagePreviewPopoverContentState
+    let onHoverChanged: (Bool) -> Void
+    let makeItemProvider: () -> NSItemProvider?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -513,7 +597,12 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
             context.coordinator.close()
             return
         }
-        context.coordinator.show(content: content, from: nsView)
+        context.coordinator.show(
+            content: content,
+            onHoverChanged: onHoverChanged,
+            makeItemProvider: makeItemProvider,
+            from: nsView
+        )
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -529,13 +618,20 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
         private let previewHeight: CGFloat = 180
         private let contentPadding: CGFloat = 10
 
-        func show(content: ImagePreviewPopoverContentState, from anchorView: NSView) {
+        func show(
+            content: ImagePreviewPopoverContentState,
+            onHoverChanged: @escaping (Bool) -> Void,
+            makeItemProvider: @escaping () -> NSItemProvider?,
+            from anchorView: NSView
+        ) {
             let popover = self.popover ?? makePopover()
             let content = ImagePreviewPopoverContent(
                 state: content,
                 width: previewWidth,
                 height: previewHeight,
-                padding: contentPadding
+                padding: contentPadding,
+                onHoverChanged: onHoverChanged,
+                makeItemProvider: makeItemProvider
             )
 
             if let hostingController = popover.contentViewController as? NSHostingController<ImagePreviewPopoverContent> {
@@ -593,6 +689,8 @@ private struct ImagePreviewPopoverContent: View {
     let width: CGFloat
     let height: CGFloat
     let padding: CGFloat
+    let onHoverChanged: (Bool) -> Void
+    let makeItemProvider: () -> NSItemProvider?
 
     var body: some View {
         Group {
@@ -601,6 +699,7 @@ private struct ImagePreviewPopoverContent: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()
+                    .onDrag { makeItemProvider() ?? NSItemProvider() }
             case .loading:
                 ProgressView()
                     .controlSize(.small)
@@ -612,6 +711,7 @@ private struct ImagePreviewPopoverContent: View {
         }
         .frame(width: width, height: height)
         .padding(padding)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
+        .onHover { onHoverChanged($0) }
     }
 }

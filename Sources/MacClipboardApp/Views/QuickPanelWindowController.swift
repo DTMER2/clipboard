@@ -22,8 +22,18 @@ private final class QuickPanelShieldWindow: NSPanel {
 final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
     private weak var previouslyActiveApplication: NSRunningApplication?
     private var shieldWindows: [QuickPanelShieldWindow] = []
+    private let viewModel: QuickPanelViewModel
+
+    /// Notifies when the panel becomes visible (`true`) or hidden (`false`).
+    /// Used to let the AirDrop notch accept drags originating from panel rows.
+    var onVisibilityChanged: ((Bool) -> Void)?
+
+    /// Tracks the intended visibility so the async hide-completion does not tear
+    /// down (or flip notch receptivity for) a panel that was re-shown mid-fade.
+    private var isShown = false
 
     init(viewModel: QuickPanelViewModel, settings: AppSettings) {
+        self.viewModel = viewModel
         let rootView = QuickPanelView(viewModel: viewModel, settings: settings)
         let host = NSHostingController(rootView: rootView)
 
@@ -70,6 +80,8 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
         window.alphaValue = 0.0
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
+        isShown = true
+        onVisibilityChanged?(true)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             window.animator().alphaValue = 1.0
@@ -77,15 +89,21 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func hide() {
-        guard let window else { return }
+        guard let window, isShown else { return }
+        isShown = false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
             window.animator().alphaValue = 0.0
         } completionHandler: {
             Task { @MainActor in
+                // A show() during the fade re-arms isShown; skip teardown so the
+                // re-shown panel (and notch receptivity) are not torn down.
+                guard !self.isShown else { return }
                 self.teardownShieldWindows()
                 window.orderOut(nil)
+                self.onVisibilityChanged?(false)
                 self.restorePreviouslyActiveApplicationIfNeeded()
+                self.viewModel.setInactive()
             }
         }
     }
