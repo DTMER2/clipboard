@@ -5,6 +5,60 @@ import Testing
 @MainActor
 struct AppSettingsTests {
     @Test
+    func notchGlowColorIsIndependentAndPersists() {
+        let defaults = makeIsolatedDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.notchGlowColorHex.isEmpty)
+        #expect(settings.notchGlowColor == .white)
+        settings.accentColorHex = "FF8000"
+        #expect(settings.notchGlowColor == .white)
+        settings.notchGlowColorHex = "00FF00"
+        let reloaded = AppSettings(userDefaults: defaults)
+        #expect(reloaded.notchGlowColorHex == "00FF00")
+        #expect(reloaded.notchGlowColor.greenComponent == 1)
+        #expect(reloaded.accentColorHex == "FF8000")
+        reloaded.notchGlowColorHex = ""
+        #expect(reloaded.notchGlowColor == .white)
+        #expect(reloaded.accentColorHex == "FF8000")
+    }
+
+    @Test
+    func interfacePreferencesPersistAndValidate() {
+        let defaults = makeIsolatedDefaults()
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.interfaceLanguage == .system)
+        #expect(settings.accentColorHex.isEmpty)
+        #expect(settings.accentColor == .systemBlue)
+        #expect(settings.notchHoverDelay == 1)
+        settings.interfaceLanguage = .japanese
+        settings.accentColorHex = "FF8000"
+        settings.notchHoverDelay = 2.5
+        let reloaded = AppSettings(userDefaults: defaults)
+        #expect(reloaded.interfaceLanguage == .japanese)
+        #expect(reloaded.accentColorHex == "FF8000")
+        #expect(reloaded.notchHoverDelay == 2.5)
+        settings.notchHoverDelay = -1
+        #expect(settings.notchHoverDelay == 0.25)
+        settings.notchHoverDelay = 100
+        #expect(settings.notchHoverDelay == 3)
+        settings.notchHoverDelay = .nan
+        #expect(settings.notchHoverDelay == 1)
+        defaults.set("unknown", forKey: AppLocalization.languageDefaultsKey)
+        defaults.set("invalid", forKey: "settings.accentColorHex")
+        let repaired = AppSettings(userDefaults: defaults)
+        #expect(repaired.interfaceLanguage == .system)
+        #expect(repaired.accentColor == .systemBlue)
+    }
+
+    @Test
+    func interfaceLanguageResolvesSupportedLanguages() {
+        #expect(AppInterfaceLanguage.japanese.resolvedIdentifier(preferredLanguages: ["en-US"]) == "ja")
+        #expect(AppInterfaceLanguage.english.resolvedIdentifier(preferredLanguages: ["ja-JP"]) == "en")
+        #expect(AppInterfaceLanguage.system.resolvedIdentifier(preferredLanguages: ["ja-JP", "en-US"]) == "ja")
+        #expect(AppInterfaceLanguage.system.resolvedIdentifier(preferredLanguages: ["fr-FR"]) == "en")
+    }
+
+    @Test
     func welcomeGuideIsShownForFreshInstall() {
         let defaults = makeIsolatedDefaults()
         let settings = AppSettings(userDefaults: defaults)
@@ -25,14 +79,22 @@ struct AppSettingsTests {
     }
 
     @Test
-    func legacyWelcomeGuideFlagMigratesAndShowsCurrentGuideOnce() {
+    func legacyWelcomeGuideFlagMigratesWithoutRepeatingTutorial() {
         let defaults = makeIsolatedDefaults()
         defaults.set(true, forKey: "settings.hasSeenWelcomeGuide")
 
         let settings = AppSettings(userDefaults: defaults)
 
         #expect(settings.lastSeenWelcomeGuideVersion == 1)
-        #expect(settings.shouldShowWelcomeGuideOnLaunch == true)
+        #expect(settings.shouldShowWelcomeGuideOnLaunch == false)
+    }
+
+    @Test
+    func olderTutorialVersionDoesNotRepeatOnLaunch() {
+        let defaults = makeIsolatedDefaults()
+        defaults.set(2, forKey: "settings.lastSeenWelcomeGuideVersion")
+        let settings = AppSettings(userDefaults: defaults)
+        #expect(settings.shouldShowWelcomeGuideOnLaunch == false)
     }
 
     @Test
@@ -63,6 +125,9 @@ struct AppSettingsTests {
         let settings = AppSettings(userDefaults: defaults)
 
         #expect(settings.googleSearchHotkeyConfiguration == AppSettings.defaultGoogleSearchHotkeyConfiguration)
+        #expect(settings.hotkeyConfiguration == HotkeyConfiguration(keyCode: 9, carbonModifiers: 768))
+        #expect(settings.googleSearchHotkeyConfiguration == HotkeyConfiguration(keyCode: 5, carbonModifiers: 4096))
+        #expect(settings.lookupHotkeyConfiguration == HotkeyConfiguration(keyCode: 13, carbonModifiers: 4096))
 
         let custom = HotkeyConfiguration(keyCode: 35, carbonModifiers: 256)
         settings.googleSearchHotkeyConfiguration = custom

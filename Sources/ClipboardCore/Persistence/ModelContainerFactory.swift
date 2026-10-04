@@ -2,9 +2,10 @@ import Foundation
 import SwiftData
 
 public enum ModelContainerFactory {
-    public static func makePersistentContainer() throws -> ModelContainer {
-        let storeURL = AppConstants.sharedContainerURL().appendingPathComponent("ClipboardHistory.store")
-        let configuration = ModelConfiguration(url: storeURL)
+    public static func makePersistentContainer(containerURL: URL = AppConstants.sharedContainerURL()) throws -> ModelContainer {
+        try FileManager.default.createDirectory(at: containerURL, withIntermediateDirectories: true)
+        let storeURL = containerURL.appendingPathComponent("ClipboardHistory.store")
+        let configuration = ModelConfiguration(url: storeURL, cloudKitDatabase: .none)
         return try ModelContainer(for: ClipboardItem.self, configurations: configuration)
     }
 

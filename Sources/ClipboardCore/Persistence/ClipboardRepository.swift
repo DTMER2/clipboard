@@ -11,7 +11,7 @@ public enum ClipboardRepositoryError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .binaryTooLarge(let maxBytes):
-            return "Item exceeds the maximum allowed size of \(maxBytes) bytes."
+            return AppLocalization.text("Item exceeds the maximum allowed size of \(maxBytes) bytes.")
         }
     }
 }

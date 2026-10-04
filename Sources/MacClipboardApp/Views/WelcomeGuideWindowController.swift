@@ -1,36 +1,64 @@
 import AppKit
+import ClipboardCore
 import SwiftUI
+
+private final class WelcomeGuidePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
 
 @MainActor
 final class WelcomeGuideWindowController: NSWindowController, NSWindowDelegate {
-    init(onOpenQuickPanel: @escaping () -> Void, onOpenSettings: @escaping () -> Void) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 640),
-            styleMask: [.titled, .closable, .miniaturizable],
+    private let onClose: () -> Void
+    private let onOpenQuickPanel: () -> Void
+    private let onOpenSettings: () -> Void
+
+    init(onOpenQuickPanel: @escaping () -> Void, onOpenSettings: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        self.onOpenQuickPanel = onOpenQuickPanel
+        self.onOpenSettings = onOpenSettings
+        let contentSize = NSSize(
+            width: QuickPanelAppearance.width + 48,
+            height: WelcomeGuideAppearance.height + 48
+        )
+        let window = WelcomeGuidePanel(
+            contentRect: NSRect(origin: .zero, size: contentSize),
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
-        window.title = "Welcome"
+        window.title = AppLocalization.text("Welcome")
+        window.identifier = NSUserInterfaceItemIdentifier("WelcomeGuide")
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.isMovableByWindowBackground = true
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
-        window.center()
 
         super.init(window: window)
         window.delegate = self
+    }
 
+    private func installContent(in window: NSWindow) {
         let rootView = WelcomeGuideView(
             onOpenQuickPanel: { [weak self] in
                 self?.closeWindow()
-                onOpenQuickPanel()
+                self?.onOpenQuickPanel()
             },
             onOpenSettings: { [weak self] in
                 self?.closeWindow()
-                onOpenSettings()
+                self?.onOpenSettings()
             },
             onDismiss: { [weak self] in
                 self?.closeWindow()
             }
         )
-        window.contentViewController = NSHostingController(rootView: rootView)
+        window.contentViewController = NSHostingController(rootView: rootView.padding(24))
+        // Hosting can reset the initial size to zero until SwiftUI's first layout.
+        window.setContentSize(NSSize(width: QuickPanelAppearance.width + 48, height: WelcomeGuideAppearance.height + 48))
     }
 
     @available(*, unavailable)
@@ -40,8 +68,10 @@ final class WelcomeGuideWindowController: NSWindowController, NSWindowDelegate {
 
     func show() {
         guard let window else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        installContent(in: window)
+        window.contentView?.layoutSubtreeIfNeeded()
         center(window)
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
     }
@@ -51,21 +81,25 @@ final class WelcomeGuideWindowController: NSWindowController, NSWindowDelegate {
         window.close()
     }
 
+    func windowWillClose(_ notification: Notification) {
+        // Release the player and its loop when the tutorial is no longer visible.
+        window?.contentViewController = nil
+        onClose()
+    }
+
     private func center(_ window: NSWindow) {
         let mouseLocation = NSEvent.mouseLocation
-        let screen = NSApp.keyWindow?.screen
-            ?? NSApp.mainWindow?.screen
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
             ?? NSScreen.main
-            ?? NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
-        let visibleFrame = screen?.visibleFrame ?? window.screen?.visibleFrame
-        guard let visibleFrame else {
+            ?? window.screen
+        guard let screenFrame = screen?.frame else {
             window.center()
             return
         }
 
         let origin = NSPoint(
-            x: visibleFrame.midX - (window.frame.width / 2),
-            y: visibleFrame.midY - (window.frame.height / 2)
+            x: screenFrame.midX - (window.frame.width / 2),
+            y: screenFrame.midY - (window.frame.height / 2)
         )
         window.setFrameOrigin(origin)
     }

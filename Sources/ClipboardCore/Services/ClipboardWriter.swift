@@ -10,13 +10,13 @@ public enum ClipboardWriteError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .missingText:
-            return "Text payload is missing."
+            return AppLocalization.text("Text payload is missing.")
         case .missingBinaryReference:
-            return "Binary payload is missing."
+            return AppLocalization.text("Binary payload is missing.")
         case .unsupportedKind:
-            return "Unsupported clipboard payload kind."
+            return AppLocalization.text("Unsupported clipboard payload kind.")
         case .pasteboardWriteFailed:
-            return "Failed to write content to the clipboard."
+            return AppLocalization.text("Failed to write content to the clipboard.")
         }
     }
 }

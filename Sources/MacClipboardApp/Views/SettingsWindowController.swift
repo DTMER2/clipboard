@@ -1,9 +1,11 @@
 import AppKit
 import ClipboardCore
+import Combine
 import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    private var languageSubscription: AnyCancellable?
     init(
         settings: AppSettings,
         onClearHistory: @escaping () -> Void,
@@ -22,13 +24,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Settings"
+        window.title = AppLocalization.text("Settings")
         window.isReleasedWhenClosed = false
         window.center()
         window.contentViewController = host
 
         super.init(window: window)
         window.delegate = self
+        languageSubscription = settings.$interfaceLanguage.sink { [weak window] language in
+            window?.title = AppLocalization.text("Settings", language: language)
+        }
     }
 
     @available(*, unavailable)

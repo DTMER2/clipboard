@@ -141,7 +141,7 @@ struct ClipboardWidgetView: View {
                         .foregroundStyle(.primary.opacity(0.95))
 
                     HStack(spacing: 6) {
-                        Text(kindLabel(for: item.kind))
+                        Text(LocalizedStringKey(kindLabel(for: item.kind)))
                         Text(item.updatedAt.formatted(date: .omitted, time: .shortened))
                     }
                     .lineLimit(1)

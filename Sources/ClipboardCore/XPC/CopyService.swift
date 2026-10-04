@@ -32,13 +32,13 @@ public enum CopyServiceError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .itemNotFound:
-            return "Clipboard item was not found."
+            return AppLocalization.text("Clipboard item was not found.")
         case .encodingFailed:
-            return "Failed to encode payload."
+            return AppLocalization.text("Failed to encode payload.")
         case .decodingFailed:
-            return "Failed to decode payload."
+            return AppLocalization.text("Failed to decode payload.")
         case .invalidService:
-            return "Failed to connect to clipboard copy service."
+            return AppLocalization.text("Failed to connect to clipboard copy service.")
         case .remoteError(let message):
             return message
         }

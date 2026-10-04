@@ -1,12 +1,53 @@
+import AppKit
 import Carbon.HIToolbox
 import Combine
 import Foundation
+
+public enum AppInterfaceLanguage: String, CaseIterable, Identifiable, Sendable {
+    case system, japanese = "ja", english = "en"
+
+    public var id: String { rawValue }
+
+    public func resolvedIdentifier(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        self == .system
+            ? Bundle.preferredLocalizations(from: ["en", "ja"], forPreferences: preferredLanguages).first ?? "en"
+            : rawValue
+    }
+
+    public var locale: Locale { Locale(identifier: resolvedIdentifier()) }
+}
+
+public enum AppLocalization {
+    public static let languageDefaultsKey = "settings.interfaceLanguage"
+    public static let interfaceSettingsDidChange = Notification.Name("MacClipboard.interfaceSettingsDidChange")
+
+    public static var language: AppInterfaceLanguage {
+        AppInterfaceLanguage(rawValue: UserDefaults.standard.string(forKey: languageDefaultsKey) ?? "") ?? .system
+    }
+
+    private static func localizedBundle(_ bundle: Bundle, language: AppInterfaceLanguage) -> Bundle {
+        guard let path = bundle.path(forResource: language.resolvedIdentifier(), ofType: "lproj"),
+              let localized = Bundle(path: path) else { return bundle }
+        return localized
+    }
+
+    public static func text(_ key: String.LocalizationValue, language: AppInterfaceLanguage? = nil,
+                            bundle: Bundle = .main) -> String {
+        let selected = language ?? self.language
+        return String(localized: key, bundle: localizedBundle(bundle, language: selected), locale: selected.locale)
+    }
+
+    public static func string(_ key: String, language: AppInterfaceLanguage? = nil,
+                              bundle: Bundle = .main) -> String {
+        localizedBundle(bundle, language: language ?? self.language).localizedString(forKey: key, value: nil, table: nil)
+    }
+}
 
 public enum SharedSettings {
     public static let preserveTextFormattingKey = "settings.preserveTextFormatting"
 
     public static func appGroupUserDefaults() -> UserDefaults? {
-        UserDefaults(suiteName: AppConstants.appGroupID)
+        AppConstants.supportsAppGroupStorage ? UserDefaults(suiteName: AppConstants.appGroupID) : .standard
     }
 
     public static func shouldPreserveTextFormatting() -> Bool {
@@ -59,19 +100,70 @@ public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
     public static let currentWelcomeGuideVersion = 3
 
+    @Published public var interfaceLanguage: AppInterfaceLanguage {
+        didSet {
+            userDefaults.set(interfaceLanguage.rawValue, forKey: AppLocalization.languageDefaultsKey)
+            NotificationCenter.default.post(name: AppLocalization.interfaceSettingsDidChange, object: self)
+        }
+    }
+
+    @Published public var accentColorHex: String {
+        didSet {
+            userDefaults.set(accentColorHex, forKey: Keys.accentColorHex)
+            NotificationCenter.default.post(name: AppLocalization.interfaceSettingsDidChange, object: self)
+        }
+    }
+
+    public var accentColor: NSColor {
+        Self.color(from: accentColorHex, fallback: .systemBlue)
+    }
+
+    @Published public var notchGlowColorHex: String {
+        didSet {
+            userDefaults.set(notchGlowColorHex, forKey: Keys.notchGlowColorHex)
+            NotificationCenter.default.post(name: AppLocalization.interfaceSettingsDidChange, object: self)
+        }
+    }
+
+    public var notchGlowColor: NSColor {
+        Self.color(from: notchGlowColorHex, fallback: .white)
+    }
+
+    private static func color(from hex: String, fallback: NSColor) -> NSColor {
+        guard hex.count == 6, let rgb = UInt32(hex, radix: 16) else { return fallback }
+        return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                       green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    @Published public var notchHoverDelay: Double {
+        didSet {
+            let validated = Self.validatedHoverDelay(notchHoverDelay)
+            if notchHoverDelay != validated {
+                notchHoverDelay = validated
+                return
+            }
+            userDefaults.set(notchHoverDelay, forKey: Keys.notchHoverDelay)
+            NotificationCenter.default.post(name: AppLocalization.interfaceSettingsDidChange, object: self)
+        }
+    }
+
+    private static func validatedHoverDelay(_ value: Double) -> Double {
+        value.isFinite ? min(3, max(0.25, value)) : 1
+    }
+
     public static let defaultHotkeyConfiguration = HotkeyConfiguration(
         keyCode: 9,
         carbonModifiers: UInt32(cmdKey) | UInt32(shiftKey)
     )
 
     public static let defaultLookupHotkeyConfiguration = HotkeyConfiguration(
-        keyCode: 5,
-        carbonModifiers: UInt32(controlKey) | UInt32(optionKey)
+        keyCode: 13,
+        carbonModifiers: UInt32(controlKey)
     )
 
     public static let defaultGoogleSearchHotkeyConfiguration = HotkeyConfiguration(
-        keyCode: 1,
-        carbonModifiers: UInt32(controlKey) | UInt32(optionKey)
+        keyCode: 5,
+        carbonModifiers: UInt32(controlKey)
     )
 
     /// Initial value is empty ("ask"): the user must pick a model folder via Choose...
@@ -224,6 +316,9 @@ public final class AppSettings: ObservableObject {
     }
 
     private enum Keys {
+        static let accentColorHex = "settings.accentColorHex"
+        static let notchGlowColorHex = "settings.notchGlowColorHex"
+        static let notchHoverDelay = "settings.notchHoverDelay"
         static let pollIntervalMs = "settings.pollIntervalMs"
         static let excludedBundleIDs = "settings.excludedBundleIDs"
         static let hotkeyConfiguration = "settings.hotkeyConfiguration"
@@ -247,6 +342,10 @@ public final class AppSettings: ObservableObject {
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
+        self.interfaceLanguage = AppInterfaceLanguage(rawValue: userDefaults.string(forKey: AppLocalization.languageDefaultsKey) ?? "") ?? .system
+        self.accentColorHex = userDefaults.string(forKey: Keys.accentColorHex) ?? ""
+        self.notchGlowColorHex = userDefaults.string(forKey: Keys.notchGlowColorHex) ?? ""
+        self.notchHoverDelay = Self.validatedHoverDelay(userDefaults.object(forKey: Keys.notchHoverDelay) as? Double ?? 1)
 
         let storedInterval = userDefaults.integer(forKey: Keys.pollIntervalMs)
         self.pollIntervalMs = [300, 500, 1000].contains(storedInterval) ? storedInterval : 500
@@ -336,7 +435,7 @@ public final class AppSettings: ObservableObject {
     }
 
     public var shouldShowWelcomeGuideOnLaunch: Bool {
-        lastSeenWelcomeGuideVersion < Self.currentWelcomeGuideVersion
+        lastSeenWelcomeGuideVersion == 0
     }
 
     public func markWelcomeGuideSeen() {

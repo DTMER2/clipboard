@@ -1,178 +1,216 @@
 import AppKit
+import AVKit
+import ClipboardCore
 import SwiftUI
 
+enum WelcomeGuideAppearance {
+    static let panelHeight: CGFloat = 560
+    static let height = panelHeight + QuickPanelAppearance.toolbarHeight + QuickPanelAppearance.spacing
+}
+
 struct WelcomeGuideView: View {
+    @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pageIndex = 0
+    @State private var isPlaying = true
+    @State private var pageDirection: CGFloat = 1
     let onOpenQuickPanel: () -> Void
     let onOpenSettings: () -> Void
     let onDismiss: () -> Void
 
-    private let essentials: [GuideItem] = [
-        GuideItem(
-            symbolName: "list.clipboard.fill",
-            title: "Clipboard history",
-            detail: "Copies text, images, and files into a local history. Unpinned items are kept up to 100 entries, and consecutive duplicates are merged."
-        ),
-        GuideItem(
-            symbolName: "command",
-            title: "Quick panel",
-            detail: "Press Command + Shift + V to search recent items, move with Up and Down, copy with Enter, and close with Escape."
-        ),
-        GuideItem(
-            symbolName: "menubar.rectangle",
-            title: "Menu bar list",
-            detail: "Open MacClipboard from the menu bar to search, copy, pin, delete, clear history, open settings, or quit."
-        ),
-        GuideItem(
-            symbolName: "pin.fill",
-            title: "Pinned items",
-            detail: "Pin important snippets so they stay available even when regular history is trimmed."
-        )
+    private let pages: [GuidePage] = [
+        .init(title: "Open your clipboard", detail: "Press ⇧⌘V to open your clipboard history. Select an item and press Return to copy it.", movie: "panel"),
+        .init(title: "Temporarily store files", detail: "Hover at the top center of the screen to open temporary storage. Drop files there, then drag them into another app when you need them.", movie: "shelf-edited"),
+        .init(title: "Share with AirDrop", detail: "Drag the file you want to share to the top center of the screen to AirDrop it.", movie: "airdrop-edited")
     ]
 
-    private let automation: [GuideItem] = [
-        GuideItem(
-            symbolName: "magnifyingglass",
-            title: "Google search",
-            detail: "Press Control + Option + S to search the currently selected text in Google Chrome. Accessibility permission is required."
-        ),
-        GuideItem(
-            symbolName: "bubble.left.and.text.bubble.right.fill",
-            title: "Local LLM translation",
-            detail: "Press Control + Option + G to translate selected text with an OpenAI-compatible local server, or choose a model folder for on-demand MLX startup."
-        ),
-        GuideItem(
-            symbolName: "cpu",
-            title: "On-demand model startup",
-            detail: "When the base URL is empty, MacClipboard checks common local endpoints first, then starts its managed localhost server only when translation is requested."
-        ),
-        GuideItem(
-            symbolName: "clock.arrow.circlepath",
-            title: "Idle unload",
-            detail: "Choose how long the local model stays loaded after use: 1, 3, 5, 10, or 15 minutes."
-        )
-    ]
-
-    private let controlsAndPrivacy: [GuideItem] = [
-        GuideItem(
-            symbolName: "keyboard.fill",
-            title: "Custom shortcuts",
-            detail: "Record global shortcuts for the quick panel, Google search, translation, and the quick panel navigation keys."
-        ),
-        GuideItem(
-            symbolName: "paintbrush.pointed.fill",
-            title: "Text formatting",
-            detail: "Paste saved text as plain text by default, or preserve original formatting when that is useful."
-        ),
-        GuideItem(
-            symbolName: "nosign.app.fill",
-            title: "Excluded apps",
-            detail: "Choose apps whose clipboard contents should not be captured, or add their bundle IDs manually."
-        ),
-        GuideItem(
-            symbolName: "widget.small.badge.plus",
-            title: "Widget",
-            detail: "The widget shows the latest shared snapshot and can send a copy request back to the app."
-        ),
-        GuideItem(
-            symbolName: "lock.shield.fill",
-            title: "Local privacy",
-            detail: "History is stored locally in the app group container. Model folders are accessed through user-selected security-scoped bookmarks."
-        ),
-        GuideItem(
-            symbolName: "trash.fill",
-            title: "Maintenance",
-            detail: "Settings includes clear history, welcome guide, polling speed, and quit controls."
-        )
-    ]
+    private var page: GuidePage { pages[pageIndex] }
+    private var isLastPage: Bool { pageIndex == pages.count - 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            header
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    guideSection("Core workflow", items: essentials)
-                    guideSection("Search and translation", items: automation)
-                    guideSection("Settings and privacy", items: controlsAndPrivacy)
+        VStack(spacing: QuickPanelAppearance.spacing) {
+            HStack(spacing: QuickPanelAppearance.spacing) {
+                HStack {
+                    Text("Quick start").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("\(pageIndex + 1) / \(pages.count)").font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
-                .padding(.trailing, 6)
+                .padding(.horizontal, 16)
+                .frame(height: QuickPanelAppearance.toolbarHeight)
+                .modifier(QuickPanelSurface(shape: Capsule(), solidBackground: .black))
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark").font(.system(size: 15))
+                        .frame(width: QuickPanelAppearance.toolbarHeight, height: QuickPanelAppearance.toolbarHeight)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Tutorial")
+                .keyboardShortcut(.cancelAction)
+                .modifier(QuickPanelSurface(shape: Circle(), solidBackground: .black))
             }
 
-            Divider()
-
-            HStack {
-                Button("Close", action: onDismiss)
-                    .keyboardShortcut(.cancelAction)
-
-                Spacer()
-
-                Button("Settings") {
-                    onOpenSettings()
+            VStack(alignment: .leading, spacing: 16) {
+                ZStack(alignment: .topLeading) {
+                    pageContent
+                        .id(pageIndex)
+                        .transition(pageTransition)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
 
-                Button("Open Quick Panel") {
-                    onOpenQuickPanel()
+                ZStack {
+                    HStack(spacing: 6) {
+                        ForEach(pages.indices, id: \.self) { index in
+                            Circle().fill(.primary.opacity(index == pageIndex ? 0.8 : 0.2))
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    .accessibilityHidden(true)
+
+                    HStack {
+                        Button { goToPage(pageIndex - 1) } label: {
+                            Image(systemName: "arrow.left").frame(width: 36, height: 36)
+                                .background(.primary.opacity(0.08), in: Circle())
+                        }
+                        .disabled(pageIndex == 0)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .accessibilityLabel("Previous Page")
+
+                        Spacer()
+                        Button {
+                            if isLastPage { onOpenQuickPanel() }
+                            else { goToPage(pageIndex + 1) }
+                        } label: {
+                            if isLastPage {
+                                HStack(spacing: 8) {
+                                    Text("Get Started")
+                                    Image(systemName: "checkmark")
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(height: 36)
+                                .background(Color.accentColor, in: Capsule())
+                                .foregroundStyle(.white)
+                            } else {
+                                Image(systemName: "arrow.right").frame(width: 36, height: 36)
+                                    .background(.primary.opacity(0.08), in: Circle())
+                            }
+                        }
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .accessibilityLabel(LocalizedStringKey(isLastPage ? "Get Started" : "Next"))
+                    }
                 }
-                .keyboardShortcut(.defaultAction)
+                .font(.system(size: 13, weight: .medium))
+                .buttonStyle(.plain)
             }
+            .padding(24)
+            .frame(width: QuickPanelAppearance.width, height: WelcomeGuideAppearance.panelHeight)
+            .modifier(QuickPanelSurface(shape: RoundedRectangle(cornerRadius: QuickPanelAppearance.cornerRadius, style: .continuous), solidBackground: .black))
         }
-        .padding(28)
-        .frame(width: 680, height: 640)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: QuickPanelAppearance.width, height: WelcomeGuideAppearance.height)
+        .environment(\.locale, settings.interfaceLanguage.locale)
+        .environment(\.colorScheme, .dark)
+        .environment(\.appearsActive, true)
+        .tint(Color(nsColor: settings.accentColor))
+        .accentColor(Color(nsColor: settings.accentColor))
+        .onAppear { isPlaying = !reduceMotion }
+        .onChange(of: reduceMotion) { _, value in isPlaying = !value }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("MacClipboard Tutorial", systemImage: "list.clipboard.fill")
-                .font(.title2.weight(.semibold))
+    private var pageContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(LocalizedStringKey(page.title))
+                .font(.system(size: 23, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
 
-            Text("A complete tour of clipboard capture, keyboard workflows, local translation, privacy controls, and maintenance tools.")
+            TutorialMovieView(name: page.movie, isPlaying: isPlaying)
+                .frame(height: 258)
+                .background(.black.opacity(0.18))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .overlay {
+                    Button { isPlaying.toggle() } label: {
+                        ZStack {
+                            Color.clear
+                            if !isPlaying {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 20))
+                                    .frame(width: 48, height: 48)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(LocalizedStringKey(isPlaying ? "Pause demo" : "Play demo"))
+                }
+
+            Text(LocalizedStringKey(page.detail))
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func guideSection(_ title: String, items: [GuideItem]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.headline)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 285), spacing: 12)], spacing: 12) {
-                ForEach(items) { item in
-                    guideRow(item)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private var pageTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .offset(x: pageDirection * 24).combined(with: .opacity),
+            removal: .offset(x: -pageDirection * 24).combined(with: .opacity)
+        )
     }
 
-    private func guideRow(_ item: GuideItem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: item.symbolName)
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 22, height: 22)
-                .foregroundStyle(Color.accentColor)
-                .padding(8)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                Text(item.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func goToPage(_ index: Int) {
+        guard pages.indices.contains(index), index != pageIndex else { return }
+        pageDirection = index > pageIndex ? 1 : -1
+        withAnimation(.easeInOut(duration: reduceMotion ? 0.12 : 0.24)) {
+            pageIndex = index
+            isPlaying = !reduceMotion
         }
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-        .padding(14)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
-private struct GuideItem: Identifiable {
-    let id = UUID()
-    let symbolName: String
+private struct GuidePage {
     let title: String
     let detail: String
+    let movie: String
+}
+
+private struct TutorialMovieView: NSViewRepresentable {
+    let name: String
+    let isPlaying: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.videoGravity = .resizeAspect
+        context.coordinator.load(name: name, into: view)
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if isPlaying { view.player?.play() } else { view.player?.pause() }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
+        view.player?.pause()
+        coordinator.looper?.disableLooping()
+        view.player = nil
+    }
+
+    @MainActor
+    final class Coordinator {
+        var looper: AVPlayerLooper?
+
+        func load(name: String, into view: AVPlayerView) {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "m4v", subdirectory: "TutorialVideos") else { return }
+            let player = AVQueuePlayer()
+            player.isMuted = true
+            looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+            view.player = player
+        }
+    }
 }

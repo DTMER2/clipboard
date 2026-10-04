@@ -11,9 +11,9 @@ private enum GoogleSearchOpeningError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .chromeUnavailable:
-            return "Google Chrome could not be found."
+            return AppLocalization.text("Google Chrome could not be found.")
         case .invalidSearchURL:
-            return "The Google search URL could not be created."
+            return AppLocalization.text("The Google search URL could not be created.")
         }
     }
 }
@@ -47,7 +47,6 @@ final class AppEnvironment: ObservableObject {
     let settings: AppSettings
     let modelContainer: ModelContainer
     let repository: ClipboardRepository
-    let listViewModel: ClipboardListViewModel
     let quickPanelViewModel: QuickPanelViewModel
 
     private let captureService: ClipboardCaptureService
@@ -58,11 +57,11 @@ final class AppEnvironment: ObservableObject {
     private let selectedTextReader: SelectedTextReader
     private lazy var notchAirDropController = NotchAirDropController()
     private var quickPanelController: QuickPanelWindowController?
-    private var settingsWindowController: SettingsWindowController?
     private var welcomeGuideWindowController: WelcomeGuideWindowController?
     private var selectionLookupController: SelectionLookupWindowController?
     private var widgetCopyObserver: NSObjectProtocol?
     private var cancellables: Set<AnyCancellable> = []
+    private var hasStarted = false
 
     init() {
         self.settings = .shared
@@ -81,7 +80,6 @@ final class AppEnvironment: ObservableObject {
         )
 
         self.localCopyService = InProcessCopyService(repository: repository)
-        self.listViewModel = ClipboardListViewModel(repository: repository, copyService: localCopyService)
         self.quickPanelViewModel = QuickPanelViewModel(repository: repository, copyService: localCopyService)
 
         let reader = PasteboardReader(binaryStore: FileBackedBinaryStore())
@@ -115,18 +113,21 @@ final class AppEnvironment: ObservableObject {
         }
 
         settings.$hotkeyConfiguration
+            .dropFirst()
             .sink { [weak self] configuration in
                 self?.applyHotkey(configuration)
             }
             .store(in: &cancellables)
 
         settings.$lookupHotkeyConfiguration
+            .dropFirst()
             .sink { [weak self] configuration in
                 self?.applyLookupHotkey(configuration)
             }
             .store(in: &cancellables)
 
         settings.$googleSearchHotkeyConfiguration
+            .dropFirst()
             .sink { [weak self] configuration in
                 self?.applyGoogleSearchHotkey(configuration)
             }
@@ -153,47 +154,62 @@ final class AppEnvironment: ObservableObject {
             }
         }
 
-        start()
     }
 
     func start() {
+        guard !hasStarted else { return }
+        hasStarted = true
         captureService.startMonitoring()
-        // View models populate lazily when their UI becomes visible (see
-        // ClipboardListViewModel.setActive / QuickPanelViewModel.prepareForPresentation),
+        // The view model populates lazily when the panel becomes visible (see
+        // QuickPanelViewModel.prepareForPresentation),
         // so we avoid materialising the full history at launch while nothing is shown.
         applyHotkey(settings.hotkeyConfiguration)
         applyLookupHotkey(settings.lookupHotkeyConfiguration)
         applyGoogleSearchHotkey(settings.googleSearchHotkeyConfiguration)
         notchAirDropController.start()
         drainPendingWidgetCopyRequest()
+    }
 
-        presentWelcomeGuideIfNeeded()
+    func presentInitialInterface() {
+        if settings.shouldShowWelcomeGuideOnLaunch {
+            presentWelcomeGuide()
+            if welcomeGuideWindowController?.window?.isVisible == true {
+                settings.markWelcomeGuideSeen()
+            }
+        } else {
+            welcomeGuideWindowController?.close()
+            presentQuickPanel()
+        }
     }
 
     func presentQuickPanel() {
+        prepareQuickPanelController()
+        quickPanelViewModel.prepareForPresentation()
+        quickPanelController?.show()
+    }
+
+    private func prepareQuickPanelController() {
         if quickPanelController == nil {
-            let controller = QuickPanelWindowController(viewModel: quickPanelViewModel, settings: settings)
+            let controller = QuickPanelWindowController(
+                viewModel: quickPanelViewModel,
+                settings: settings,
+                onClearHistory: { [weak self] in self?.clearClipboardHistory() },
+                onShowWelcomeGuide: { [weak self] in self?.presentWelcomeGuide() }
+            )
             controller.onVisibilityChanged = { [weak self] isVisible in
                 self?.notchAirDropController.setInAppDragReceptive(isVisible)
             }
             quickPanelController = controller
         }
-        quickPanelViewModel.prepareForPresentation()
-        quickPanelController?.show()
     }
 
     func openSettings() {
-        if settingsWindowController == nil {
-            settingsWindowController = SettingsWindowController(
-                settings: settings,
-                onClearHistory: clearClipboardHistory,
-                onShowWelcomeGuide: presentWelcomeGuide
-            )
-        }
-        settingsWindowController?.show()
+        prepareQuickPanelController()
+        quickPanelController?.showSettings()
     }
 
     func presentWelcomeGuide() {
+        quickPanelController?.hide(restoringPreviousApplication: false)
         if welcomeGuideWindowController == nil {
             welcomeGuideWindowController = WelcomeGuideWindowController(
                 onOpenQuickPanel: { [weak self] in
@@ -201,6 +217,9 @@ final class AppEnvironment: ObservableObject {
                 },
                 onOpenSettings: { [weak self] in
                     self?.openSettings()
+                },
+                onClose: { [weak self] in
+                    self?.settings.markWelcomeGuideSeen()
                 }
             )
         }
@@ -247,7 +266,6 @@ final class AppEnvironment: ObservableObject {
     func clearClipboardHistory() {
         do {
             try repository.clearAll()
-            listViewModel.refresh()
             quickPanelViewModel.reload()
             lastErrorMessage = nil
         } catch {
@@ -309,11 +327,4 @@ final class AppEnvironment: ObservableObject {
         handleWidgetCopyRequest(itemID: pendingItemID)
     }
 
-    private func presentWelcomeGuideIfNeeded() {
-        guard settings.shouldShowWelcomeGuideOnLaunch else {
-            return
-        }
-        settings.markWelcomeGuideSeen()
-        presentWelcomeGuide()
-    }
 }

@@ -72,6 +72,6 @@ public enum WidgetCopyBridge {
     }
 
     private static func sharedDefaults() -> UserDefaults? {
-        UserDefaults(suiteName: AppConstants.appGroupID)
+        SharedSettings.appGroupUserDefaults()
     }
 }

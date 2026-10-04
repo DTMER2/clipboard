@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p work/panel-click-checks
+cat Sources/MacClipboardApp/Views/QuickPanelWindowController.swift scripts/tests/QuickPanelClickChecks.swift > work/panel-click-checks/Checks.swift
+xcrun swiftc -swift-version 6 -parse-as-library \
+  -I .deriveddata-dev/Build/Products/Debug -L .deriveddata-dev/Build/Products/Debug -lClipboardCore \
+  Sources/MacClipboardApp/Views/QuickPanelView.swift \
+  Sources/MacClipboardApp/Views/SettingsView.swift \
+  Sources/MacClipboardApp/ViewModels/QuickPanelViewModel.swift \
+  work/panel-click-checks/Checks.swift -o work/panel-click-checks/checks
+work/panel-click-checks/checks

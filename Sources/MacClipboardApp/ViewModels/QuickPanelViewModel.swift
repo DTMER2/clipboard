@@ -9,8 +9,10 @@ final class QuickPanelViewModel: ObservableObject {
     @Published var selectedItemID: UUID?
     @Published var copiedItemID: UUID?
     @Published var errorMessage: String?
+    @Published var isShowingSettings = false
 
     var onDismissRequested: (() -> Void)?
+    var onSettingsModalPresentationChanged: ((Bool) -> Void)?
 
     private let repository: ClipboardRepositoryProtocol
     private let copyService: CopyServiceProtocol
@@ -33,7 +35,10 @@ final class QuickPanelViewModel: ObservableObject {
         guard !query.isEmpty else {
             return items
         }
-        return items.filter { $0.previewText.localizedCaseInsensitiveContains(query) }
+        return items.filter {
+            $0.previewText.localizedCaseInsensitiveContains(query)
+                || ($0.sourceAppBundleID?.localizedCaseInsensitiveContains(query) ?? false)
+        }
     }
 
     func reload(
@@ -46,7 +51,7 @@ final class QuickPanelViewModel: ObservableObject {
             if resetSearchText {
                 searchText = ""
             }
-            items = try repository.recent(limit: 100)
+            items = try repository.recent(limit: 300)
             if let previousSelection,
                items.contains(where: { $0.id == previousSelection }) {
                 selectedItemID = previousSelection
@@ -64,6 +69,7 @@ final class QuickPanelViewModel: ObservableObject {
 
     func prepareForPresentation() {
         isActive = true
+        isShowingSettings = false
         reload(resetSearchText: true, preserveSelection: false)
     }
 
@@ -72,6 +78,7 @@ final class QuickPanelViewModel: ObservableObject {
     func setInactive() {
         guard isActive else { return }
         isActive = false
+        isShowingSettings = false
         items = []
         selectedItemID = nil
         copiedItemID = nil
@@ -95,6 +102,24 @@ final class QuickPanelViewModel: ObservableObject {
 
     func copy(item: ClipboardItem) {
         copy(itemID: item.id)
+    }
+
+    func togglePin(_ item: ClipboardItem) {
+        do {
+            try repository.pin(id: item.id, pinned: !item.isPinned)
+            reload(resetSearchText: false)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func delete(_ item: ClipboardItem) {
+        do {
+            try repository.delete(id: item.id)
+            reload(resetSearchText: false)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func copy(itemID: UUID) {

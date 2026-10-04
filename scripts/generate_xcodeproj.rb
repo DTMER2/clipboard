@@ -140,6 +140,14 @@ embedded_xpc.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
 
 support_group.new_file('XcodeSupport/App/Info.plist')
 support_group.new_file('XcodeSupport/App/App.entitlements')
+localization_ref = support_group.new_file('XcodeSupport/App/Localizable.xcstrings')
+app_target.resources_build_phase.add_file_reference(localization_ref, true)
+videos_ref = support_group.new_file('XcodeSupport/App/TutorialVideos')
+videos_ref.last_known_file_type = 'folder'
+app_target.resources_build_phase.add_file_reference(videos_ref, true)
+widget_target.resources_build_phase.add_file_reference(localization_ref, true)
+helper_target.resources_build_phase.add_file_reference(localization_ref, true)
+project.root_object.known_regions |= ['en', 'ja']
 support_group.new_file('XcodeSupport/Widget/Info.plist')
 support_group.new_file('XcodeSupport/Widget/Widget.entitlements')
 support_group.new_file('XcodeSupport/XPC/Info.plist')

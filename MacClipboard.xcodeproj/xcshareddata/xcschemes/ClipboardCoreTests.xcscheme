@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "D573A1C2F478D22D8253E510"
+               BlueprintIdentifier = "883EDD43F768730CFB12C403"
                BuildableName = "ClipboardCoreTests.xctest"
                BlueprintName = "ClipboardCoreTests"
                ReferencedContainer = "container:MacClipboard.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "D573A1C2F478D22D8253E510"
+               BlueprintIdentifier = "883EDD43F768730CFB12C403"
                BuildableName = "ClipboardCoreTests.xctest"
                BlueprintName = "ClipboardCoreTests"
                ReferencedContainer = "container:MacClipboard.xcodeproj">
@@ -71,6 +71,15 @@
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "3EDFAEDA844715B76FE35C87"
+            BuildableName = "MacClipboardApp.app"
+            BlueprintName = "MacClipboardApp"
+            ReferencedContainer = "container:MacClipboard.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">

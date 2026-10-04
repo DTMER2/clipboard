@@ -5,6 +5,26 @@ import Testing
 
 @MainActor
 struct ClipboardRepositoryTests {
+    @Test
+    func persistentStoreSurvivesReopenOutsideAppGroup() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacClipboardPersistenceTest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        try autoreleasepool {
+            let container = try ModelContainerFactory.makePersistentContainer(containerURL: directory)
+            let context = ModelContext(container)
+            context.insert(ClipboardItem(kind: .text, textContent: "Saved locally", contentHash: "local-store-test", byteSize: 13))
+            try context.save()
+        }
+
+        let reopened = try ModelContainerFactory.makePersistentContainer(containerURL: directory)
+        let context = ModelContext(reopened)
+        let items = try context.fetch(FetchDescriptor<ClipboardItem>())
+        #expect(items.count == 1)
+        #expect(items.first?.textContent == "Saved locally")
+    }
+
     final class SnapshotSpy: @unchecked Sendable, WidgetSnapshotStoring {
         private(set) var loadedSnapshot = WidgetSnapshot(items: [])
 

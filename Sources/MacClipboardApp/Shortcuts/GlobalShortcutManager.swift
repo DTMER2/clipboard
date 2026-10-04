@@ -1,6 +1,7 @@
 import Carbon.HIToolbox
 import ClipboardCore
 import Foundation
+import OSLog
 
 final class GlobalShortcutManager {
     var onTrigger: (() -> Void)?
@@ -8,11 +9,11 @@ final class GlobalShortcutManager {
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyID = EventHotKeyID()
+    private let logger = Logger(subsystem: "jp.coremedica.macclipboard", category: "GlobalShortcut")
 
     init(identifier: UInt32) {
         hotKeyID.signature = OSType(UInt32(truncatingIfNeeded: 0x4D434250)) // MCBP
         hotKeyID.id = identifier
-        installEventHandlerIfNeeded()
     }
 
     deinit {
@@ -29,6 +30,8 @@ final class GlobalShortcutManager {
             return
         }
 
+        try installEventHandlerIfNeeded()
+
         let status = RegisterEventHotKey(
             configuration.keyCode,
             configuration.carbonModifiers,
@@ -39,8 +42,10 @@ final class GlobalShortcutManager {
         )
 
         guard status == noErr else {
+            logger.error("Shortcut registration failed: id=\(self.hotKeyID.id) status=\(status)")
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
+        logger.notice("Shortcut registered: id=\(self.hotKeyID.id)")
     }
 
     func unregister() {
@@ -50,7 +55,7 @@ final class GlobalShortcutManager {
         }
     }
 
-    private func installEventHandlerIfNeeded() {
+    private func installEventHandlerIfNeeded() throws {
         guard eventHandlerRef == nil else { return }
 
         var eventType = EventTypeSpec(
@@ -80,6 +85,7 @@ final class GlobalShortcutManager {
             }
 
             if pressedID.signature == manager.hotKeyID.signature, pressedID.id == manager.hotKeyID.id {
+                manager.logger.notice("Shortcut activated: id=\(pressedID.id)")
                 manager.onTrigger?()
                 return noErr
             }
@@ -88,7 +94,7 @@ final class GlobalShortcutManager {
         }
 
         let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-        InstallEventHandler(
+        let status = InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
             1,
@@ -96,5 +102,8 @@ final class GlobalShortcutManager {
             userData,
             &eventHandlerRef
         )
+        guard status == noErr else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
     }
 }

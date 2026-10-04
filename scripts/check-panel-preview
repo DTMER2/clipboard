@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p work/preview-checks
+cat Sources/MacClipboardApp/Views/QuickPanelView.swift scripts/tests/QuickPanelPreviewChecks.swift > work/preview-checks/Checks.swift
+xcrun swiftc -swift-version 6 -parse-as-library \
+  -I .deriveddata-dev/Build/Products/Debug -L .deriveddata-dev/Build/Products/Debug -lClipboardCore \
+  Sources/MacClipboardApp/Views/SettingsView.swift \
+  Sources/MacClipboardApp/ViewModels/QuickPanelViewModel.swift \
+  work/preview-checks/Checks.swift -o work/preview-checks/checks
+work/preview-checks/checks

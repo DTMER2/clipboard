@@ -1,9 +1,12 @@
 import AppKit
+import ClipboardCore
 import SwiftUI
 
 @MainActor
 private enum URLRouteBridge {
     static var handler: ((URL) -> Void)?
+    static var onLaunch: (() -> Void)?
+    static var onReopen: (() -> Void)?
 }
 
 @MainActor
@@ -57,9 +60,23 @@ private final class AppIconAppearanceController {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let iconAppearanceController = AppIconAppearanceController()
+    private var hasFinishedLaunching = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        hasFinishedLaunching = true
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         iconAppearanceController.start()
+        URLRouteBridge.onLaunch?()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard hasFinishedLaunching else { return false }
+        URLRouteBridge.onReopen?()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -72,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct MacClipboardApp: App {
+    @ObservedObject private var settings = AppSettings.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appEnvironment: AppEnvironment
 
@@ -81,17 +99,22 @@ struct MacClipboardApp: App {
         URLRouteBridge.handler = { url in
             environment.handleIncomingURL(url)
         }
+        URLRouteBridge.onLaunch = {
+            environment.start()
+            environment.presentInitialInterface()
+        }
+        URLRouteBridge.onReopen = { environment.presentInitialInterface() }
     }
 
     var body: some Scene {
-        MenuBarExtra("MacClipboard", systemImage: "list.clipboard") {
-            MenuBarContentView(
-                viewModel: appEnvironment.listViewModel,
-                onOpenQuickPanel: appEnvironment.presentQuickPanel,
-                onOpenSettings: appEnvironment.openSettings
-            )
+        Settings {
+            EmptyView()
         }
-        .menuBarExtraStyle(.window)
-
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(AppLocalization.text("Settings…", language: settings.interfaceLanguage), action: appEnvironment.openSettings)
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }

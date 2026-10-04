@@ -3,14 +3,32 @@ import Carbon.HIToolbox
 import ClipboardCore
 import ImageIO
 import QuickLookThumbnailing
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum QuickPanelAppearance {
+    static let cornerRadius: CGFloat = 40
+    static let width: CGFloat = 520
+    static let listHeight: CGFloat = 430
+    static let toolbarHeight: CGFloat = 44
+    static let spacing: CGFloat = 12
+    static let contentPadding: CGFloat = 20
+    static let height = listHeight + toolbarHeight + spacing
+    static let transitionScale: CGFloat = 1.2
+    static let dismissalScale: CGFloat = 1.2
+    static let animationCanvasScale: CGFloat = 1.4
+}
+
 struct QuickPanelView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: QuickPanelViewModel
     @ObservedObject var settings: AppSettings
+    let onClearHistory: () -> Void
+    let onShowWelcomeGuide: () -> Void
     @State private var keyMonitor: Any?
     @State private var hoveredImageItemID: UUID?
+    @State private var keyboardPreviewMouseLocation: NSPoint?
     @State private var isPointerInsidePreviewPopover = false
     @State private var previewDismissTask: Task<Void, Never>?
     @State private var imagePreviewCache: [UUID: NSImage] = [:]
@@ -20,13 +38,135 @@ struct QuickPanelView: View {
     @FocusState private var isSearchFieldFocused: Bool
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(spacing: 12) {
-                searchBar
+        VStack(spacing: QuickPanelAppearance.spacing) {
+            HStack(spacing: QuickPanelAppearance.spacing) {
+                ZStack {
+                    if viewModel.isShowingSettings {
+                        settingsHeading
+                            .transition(.opacity)
+                    } else {
+                        searchBar
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.16), value: viewModel.isShowingSettings)
+                .modifier(QuickPanelSurface(shape: Capsule()))
+                settingsButton
+            }
+            ZStack {
+                if viewModel.isShowingSettings {
+                    SettingsView(
+                        settings: settings,
+                        onClearHistory: onClearHistory,
+                        onShowWelcomeGuide: onShowWelcomeGuide,
+                        isEmbedded: true,
+                        onModalPresentationChanged: { viewModel.onSettingsModalPresentationChanged?($0) }
+                    )
+                    .transition(pageTransition(offset: 24))
+                } else {
+                    historyPanel
+                        .transition(pageTransition(offset: -24))
+                }
+            }
+            .frame(width: QuickPanelAppearance.width, height: QuickPanelAppearance.listHeight)
+            .animation(reduceMotion ? .easeInOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.9), value: viewModel.isShowingSettings)
+            .modifier(QuickPanelSurface(shape: RoundedRectangle(cornerRadius: QuickPanelAppearance.cornerRadius, style: .continuous)))
+        }
+        .frame(width: QuickPanelAppearance.width, height: QuickPanelAppearance.height)
+        .ignoresSafeArea()
+        .environment(\.locale, settings.interfaceLanguage.locale)
+        .tint(Color(nsColor: settings.accentColor))
+        .accentColor(Color(nsColor: settings.accentColor))
+        .animation(.easeInOut(duration: 0.22), value: viewModel.copiedItemID)
+        .onChange(of: viewModel.copiedItemID) { _, copiedID in
+            guard copiedID != nil else { return }
+            hoveredImageItemID = nil
+            keyboardPreviewMouseLocation = nil
+            cancelPreviewDismiss()
+            viewModel.dismissAfterCopyBegan()
+        }
+        .onAppear {
+            installKeyMonitor()
+            focusSearchField()
+            showSelectedPreview()
+        }
+        .onDisappear {
+            removeKeyMonitor()
+            hoveredImageItemID = nil
+            keyboardPreviewMouseLocation = nil
+            isPointerInsidePreviewPopover = false
+            cancelPreviewDismiss()
+            cancelPreviewTasks()
+            releasePreviewCaches()
+        }
+        .onChange(of: viewModel.selectedItemID) { _, _ in
+            guard viewModel.copiedItemID == nil, !viewModel.isShowingSettings else { return }
+            focusSearchField()
+            showSelectedPreview()
+        }
+        .onChange(of: viewModel.isShowingSettings) { _, isShowingSettings in
+            if isShowingSettings {
+                isSearchFieldFocused = false
+                hoveredImageItemID = nil
+                keyboardPreviewMouseLocation = nil
+                isPointerInsidePreviewPopover = false
+                cancelPreviewDismiss()
+                cancelPreviewTasks()
+                releasePreviewCaches()
+                NSApp.activate(ignoringOtherApps: true)
+            } else {
+                focusSearchField()
+                showSelectedPreview()
+            }
+        }
+        .onChange(of: viewModel.filteredItems.map(\.id)) { _, visibleIDs in
+            if !visibleIDs.contains(where: { $0 == viewModel.selectedItemID }) {
+                viewModel.selectedItemID = visibleIDs.first
+            }
+            guard let hoveredImageItemID,
+                  !visibleIDs.contains(hoveredImageItemID) else {
+                return
+            }
+            self.hoveredImageItemID = nil
+            isPointerInsidePreviewPopover = false
+            cancelPreviewDismiss()
+        }
+        .onMoveCommand { direction in
+            guard !viewModel.isShowingSettings else { return }
+            switch direction {
+            case .up:
+                moveSelectionAndPreview(offset: -1)
+            case .down:
+                moveSelectionAndPreview(offset: 1)
+            default:
+                break
+            }
+        }
+        .onExitCommand {
+            if viewModel.isShowingSettings {
+                viewModel.isShowingSettings = false
+            } else {
+                viewModel.dismiss()
+            }
+        }
+        .onSubmit {
+            guard !viewModel.isShowingSettings else { return }
+            viewModel.confirmSelection()
+        }
+    }
 
+    private func pageTransition(offset: CGFloat) -> AnyTransition {
+        reduceMotion ? .opacity : .offset(x: offset).combined(with: .opacity)
+    }
+
+    private var historyPanel: some View {
+        VStack(spacing: 0) {
+            if viewModel.filteredItems.isEmpty {
+                emptyState
+            } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 6) {
+                        LazyVStack(spacing: 2) {
                             ForEach(viewModel.filteredItems, id: \.id) { item in
                                 row(for: item)
                                     .id(item.id)
@@ -44,88 +184,88 @@ struct QuickPanelView: View {
                         proxy.scrollTo(id, anchor: .center)
                     }
                 }
-                .frame(minHeight: 280)
+            }
 
-                if let error = viewModel.errorMessage {
-                    HStack {
-                        Spacer()
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+            if let error = viewModel.errorMessage {
+                HStack {
+                    Image(systemName: "exclamationmark.circle")
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
+                .padding(.top, 10)
             }
         }
-        .padding(14)
-        .frame(width: 520, height: 430)
-        .background(panelBackground)
-        .preferredColorScheme(.dark)
-        .animation(.easeInOut(duration: 0.22), value: viewModel.copiedItemID)
-        .onChange(of: viewModel.copiedItemID) { _, copiedID in
-            guard copiedID != nil else { return }
-            viewModel.dismissAfterCopyBegan()
+        .padding(QuickPanelAppearance.contentPadding)
+    }
+
+    private var settingsHeading: some View {
+        HStack {
+            Text("Settings")
+                .font(.system(size: 13, weight: .semibold))
+            Spacer()
         }
-        .onAppear {
-            installKeyMonitor()
-            focusSearchField()
+        .padding(.horizontal, 16)
+        .frame(height: QuickPanelAppearance.toolbarHeight)
+    }
+
+    private var settingsButton: some View {
+        Button {
+            viewModel.isShowingSettings.toggle()
+        } label: {
+            Image(systemName: viewModel.isShowingSettings ? "arrow.left" : "gearshape")
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.16), value: viewModel.isShowingSettings)
+                .font(.system(size: 15))
+                .frame(width: QuickPanelAppearance.toolbarHeight, height: QuickPanelAppearance.toolbarHeight)
+                .contentShape(Circle())
         }
-        .onDisappear {
-            removeKeyMonitor()
-            hoveredImageItemID = nil
-            isPointerInsidePreviewPopover = false
-            cancelPreviewDismiss()
-            cancelPreviewTasks()
-            releasePreviewCaches()
+        .buttonStyle(.plain)
+        .keyboardShortcut(viewModel.isShowingSettings ? .escape : ",", modifiers: viewModel.isShowingSettings ? [] : .command)
+        .foregroundStyle(.secondary)
+        .modifier(QuickPanelSurface(shape: Circle()))
+        .help(LocalizedStringKey(viewModel.isShowingSettings ? "Back to Clipboard (Esc)" : "Settings… (⌘,)"))
+        .accessibilityLabel(LocalizedStringKey(viewModel.isShowingSettings ? "Back to Clipboard" : "Settings"))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: viewModel.searchText.isEmpty ? "clipboard" : "magnifyingglass")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(LocalizedStringKey(viewModel.searchText.isEmpty ? "No clipboard history" : "No results"))
+                .font(.headline)
+            Text(LocalizedStringKey(viewModel.searchText.isEmpty ? "Copy text, an image, or a file to get started." : "Try a different search."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
-        .onChange(of: viewModel.selectedItemID) { _, _ in
-            guard viewModel.copiedItemID == nil else { return }
-            focusSearchField()
-        }
-        .onChange(of: viewModel.filteredItems.map(\.id)) { _, visibleIDs in
-            guard let hoveredImageItemID,
-                  !visibleIDs.contains(hoveredImageItemID) else {
-                return
-            }
-            self.hoveredImageItemID = nil
-            isPointerInsidePreviewPopover = false
-            cancelPreviewDismiss()
-        }
-        .onMoveCommand { direction in
-            switch direction {
-            case .up:
-                viewModel.moveSelection(offset: -1)
-            case .down:
-                viewModel.moveSelection(offset: 1)
-            default:
-                break
-            }
-        }
-        .onExitCommand {
-            viewModel.dismiss()
-        }
-        .onSubmit {
-            viewModel.confirmSelection()
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.white.opacity(0.78))
-            TextField("Filter clipboard", text: $viewModel.searchText)
+                .foregroundStyle(.secondary)
+            TextField("Search clipboard", text: $viewModel.searchText)
                 .textFieldStyle(.plain)
-                .foregroundStyle(.white.opacity(0.94))
                 .focused($isSearchFieldFocused)
+                .accessibilityLabel("Search clipboard")
+            if !viewModel.searchText.isEmpty {
+                Button {
+                    viewModel.searchText = ""
+                    focusSearchField()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .help("Clear search")
+            }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.black.opacity(0.44))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.1), lineWidth: 1)
-        )
+        .font(.system(size: 13))
+        .padding(.horizontal, 16)
+        .frame(height: QuickPanelAppearance.toolbarHeight)
     }
 
     @ViewBuilder
@@ -150,25 +290,39 @@ struct QuickPanelView: View {
                 } else {
                     Image(systemName: iconName(for: item.kind))
                         .frame(width: 16)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
                     Text(item.previewText)
                         .lineLimit(1)
-                        .foregroundStyle(.white.opacity(0.94))
+                        .truncationMode(item.kind == .text ? .tail : .middle)
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if item.isPinned {
                         Image(systemName: "pin.fill")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .font(.system(size: 11))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
                     }
                 }
             }
-            .padding(10)
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .frame(height: 34)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(backgroundFill)
             )
+            .modifier(QuickPanelRowHoverHighlight(isEnabled: !isSelected && !isCopied))
         }
         .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { viewModel.copy(item: item) }
+            Button(LocalizedStringKey(item.isPinned ? "Unpin" : "Pin"), systemImage: item.isPinned ? "pin.slash" : "pin") {
+                viewModel.togglePin(item)
+            }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { viewModel.delete(item) }
+        }
         .onHover { isHovering in
             updateImagePreviewHover(isHovering: isHovering, item: item)
         }
@@ -185,20 +339,6 @@ struct QuickPanelView: View {
         rowButton
     }
 
-    private var panelBackground: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.96),
-                        Color(red: 0.05, green: 0.06, blue: 0.08).opacity(0.98)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-    }
-
     private func previewPopoverContent(for item: ClipboardItem) -> ImagePreviewPopoverContentState {
         if let image = imagePreviewCache[item.id] {
             return .image(image)
@@ -210,6 +350,10 @@ struct QuickPanelView: View {
     }
 
     private func updateImagePreviewHover(isHovering: Bool, item: ClipboardItem) {
+        // Scrolling the selected row under a stationary pointer must not replace
+        // a keyboard preview with the row that happens to pass underneath it.
+        if keyboardPreviewMouseLocation == NSEvent.mouseLocation { return }
+        if isHovering { keyboardPreviewMouseLocation = nil }
         guard isPreviewable(item) else {
             if isHovering {
                 schedulePreviewDismiss()
@@ -224,6 +368,24 @@ struct QuickPanelView: View {
         } else if hoveredImageItemID == item.id {
             schedulePreviewDismiss()
         }
+    }
+
+    private func showSelectedPreview() {
+        cancelPreviewDismiss()
+        keyboardPreviewMouseLocation = NSEvent.mouseLocation
+        isPointerInsidePreviewPopover = false
+        guard let item = viewModel.filteredItems.first(where: { $0.id == viewModel.selectedItemID }),
+              isPreviewable(item) else {
+            hoveredImageItemID = nil
+            return
+        }
+        hoveredImageItemID = item.id
+        loadPreviewImageIfNeeded(for: item)
+    }
+
+    private func moveSelectionAndPreview(offset: Int) {
+        viewModel.moveSelection(offset: offset)
+        showSelectedPreview()
     }
 
     /// Keeps the preview popover alive while the pointer is over it so it can be
@@ -243,7 +405,8 @@ struct QuickPanelView: View {
         previewDismissTask?.cancel()
         previewDismissTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, !isPointerInsidePreviewPopover else { return }
+            guard !Task.isCancelled, !isPointerInsidePreviewPopover,
+                  keyboardPreviewMouseLocation == nil else { return }
             hoveredImageItemID = nil
         }
     }
@@ -254,12 +417,13 @@ struct QuickPanelView: View {
     }
 
     private func isPreviewable(_ item: ClipboardItem) -> Bool {
-        switch item.kind {
-        case .image, .file:
-            return item.binaryRef != nil
-        case .text:
-            return false
-        }
+        guard item.kind != .text, let reference = item.binaryRef else { return false }
+        if let identifier = reference.uti ?? item.uti,
+           let type = UTType(identifier), type.conforms(to: .directory) { return false }
+        guard let url = try? FileBackedBinaryStore().resolveURL(from: reference) else { return false }
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false
     }
 
     /// Builds a file-backed drag payload for an image/file row. For app-owned
@@ -476,8 +640,7 @@ struct QuickPanelView: View {
 
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: scale, y: -scale)
+        context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -pageRect.minX, y: -pageRect.minY)
         context.drawPDFPage(page)
 
@@ -510,9 +673,9 @@ struct QuickPanelView: View {
             return Color.green.opacity(0.2)
         }
         if isSelected {
-            return Color.accentColor.opacity(0.34)
+            return Color.primary.opacity(0.14)
         }
-        return Color.white.opacity(0.08)
+        return .clear
     }
 
     private func iconName(for kind: ClipboardItemKind) -> String {
@@ -526,17 +689,24 @@ struct QuickPanelView: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window?.identifier == NSUserInterfaceItemIdentifier("QuickPanel"),
+                  event.window?.isKeyWindow == true else { return event }
+            guard !viewModel.isShowingSettings else { return event }
+            if event.keyCode == UInt16(kVK_ANSI_Comma), carbonModifiers(from: event.modifierFlags) == UInt32(cmdKey) {
+                viewModel.isShowingSettings = true
+                return nil
+            }
             if viewModel.copiedItemID != nil {
                 return nil
             }
 
             let bindings = settings.quickPanelKeyBindings
             if matches(event, binding: bindings.moveUp) {
-                viewModel.moveSelection(offset: -1)
+                moveSelectionAndPreview(offset: -1)
                 return nil
             }
             if matches(event, binding: bindings.moveDown) {
-                viewModel.moveSelection(offset: 1)
+                moveSelectionAndPreview(offset: 1)
                 return nil
             }
             if matches(event, binding: bindings.confirmCopy) {
@@ -569,8 +739,62 @@ struct QuickPanelView: View {
 
     private func focusSearchField() {
         DispatchQueue.main.async {
+            guard !viewModel.isShowingSettings else { return }
             isSearchFieldFocused = true
         }
+    }
+}
+
+struct QuickPanelSurface<SurfaceShape: Shape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let shape: SurfaceShape
+    var solidBackground: Color?
+
+    func body(content: Content) -> some View {
+        Group {
+            if let solidBackground {
+                content.background(solidBackground)
+            } else if #available(macOS 26.0, *) {
+                content.glassEffect(
+                    .regular.tint(colorScheme == .dark ? .black.opacity(0.30) : .white.opacity(0.15)),
+                    in: shape
+                )
+            } else {
+                content.background(QuickPanelMaterial())
+            }
+        }
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
+    }
+}
+
+private struct QuickPanelMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+@MainActor
+private struct QuickPanelRowHoverHighlight: ViewModifier {
+    let isEnabled: Bool
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.primary.opacity(0.07))
+                    .opacity(isHovered && isEnabled ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.14), value: isHovered && isEnabled)
+            )
+            .onHover { isHovered = $0 }
+            .onDisappear { isHovered = false }
     }
 }
 
@@ -606,7 +830,7 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.close()
+        coordinator.closeImmediately()
     }
 
     @MainActor
@@ -614,6 +838,9 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
         weak var anchorView: NSView?
         private var popover: NSPopover?
         private var pendingShowTask: Task<Void, Never>?
+        private var transitionID = UUID()
+        private var isClosing = false
+        private static let fadeDuration: TimeInterval = 0.10
         private let previewWidth: CGFloat = 240
         private let previewHeight: CGFloat = 180
         private let contentPadding: CGFloat = 10
@@ -625,6 +852,11 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
             from anchorView: NSView
         ) {
             let popover = self.popover ?? makePopover()
+            if isClosing {
+                transitionID = UUID()
+                isClosing = false
+                fade(to: 1)
+            }
             let content = ImagePreviewPopoverContent(
                 state: content,
                 width: previewWidth,
@@ -659,18 +891,50 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
                     return
                 }
                 popover.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .maxX)
+                popover.contentViewController?.view.window?.alphaValue = 0
+                self.fade(to: 1)
             }
         }
 
         func close() {
             pendingShowTask?.cancel()
             pendingShowTask = nil
+            guard let popover, popover.isShown, !isClosing else { return }
+            isClosing = true
+            transitionID = UUID()
+            let closingID = transitionID
+            fade(to: 0) { [weak self] in
+                guard let self, self.transitionID == closingID, self.isClosing else { return }
+                popover.close()
+                self.isClosing = false
+            }
+        }
+
+        func closeImmediately() {
+            pendingShowTask?.cancel()
+            pendingShowTask = nil
+            transitionID = UUID()
+            isClosing = false
             popover?.close()
+        }
+
+        private func fade(to alpha: CGFloat, completion: (@MainActor () -> Void)? = nil) {
+            guard let window = popover?.contentViewController?.view.window else {
+                completion?()
+                return
+            }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.fadeDuration
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().alphaValue = alpha
+            } completionHandler: {
+                Task { @MainActor in completion?() }
+            }
         }
 
         private func makePopover() -> NSPopover {
             let popover = NSPopover()
-            popover.behavior = .transient
+            popover.behavior = .applicationDefined
             popover.animates = false
             self.popover = popover
             return popover

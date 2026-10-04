@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 public enum AppConstants {
     public static let defaultAppGroupID = "group.jp.coremedica.macclipboard"
@@ -20,8 +21,23 @@ public enum AppConstants {
         ProcessInfo.processInfo.environment[appGroupEnvironmentKey] ?? defaultAppGroupID
     }
 
+    // A locally signed build has no developer identity with which macOS can
+    // authorize the protected group container, even when its URL is returned.
+    public static let supportsAppGroupStorage: Bool = {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let values = information as? [String: Any],
+              let team = values[kSecCodeInfoTeamIdentifier as String] as? String else { return false }
+        return !team.isEmpty
+    }()
+
     public static func sharedContainerURL(fileManager: FileManager = .default) -> URL {
-        if let appGroupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
+        if supportsAppGroupStorage,
+           let appGroupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
             return appGroupURL
         }
 

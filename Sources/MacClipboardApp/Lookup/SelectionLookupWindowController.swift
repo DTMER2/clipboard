@@ -19,13 +19,13 @@ enum SelectedTextLookupError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .accessibilityPermissionRequired:
-            return "Accessibility permission is required to inspect the selected text."
+            return AppLocalization.text("Accessibility permission is required to inspect the selected text.")
         case .frontmostApplicationUnavailable:
-            return "The frontmost application could not be determined."
+            return AppLocalization.text("The frontmost application could not be determined.")
         case .focusedElementUnavailable:
-            return "The focused element does not expose selected text."
+            return AppLocalization.text("The focused element does not expose selected text.")
         case .emptySelection:
-            return "No text is currently selected."
+            return AppLocalization.text("No text is currently selected.")
         }
     }
 }
@@ -360,21 +360,21 @@ private enum LocalLLMError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noRunningServer:
-            return "No running local LLM server was found."
+            return AppLocalization.text("No running local LLM server was found.")
         case .modelPathMissing(let path):
-            return "The configured model path was not found: \(path)"
+            return AppLocalization.text("The configured model path was not found: \(path)")
         case .autoStartDisabled:
-            return "No running local LLM server was found, and on-demand startup is disabled."
+            return AppLocalization.text("No running local LLM server was found, and on-demand startup is disabled.")
         case .startupCommandUnavailable(let detail):
-            return "Local MLX server could not start. \(detail)"
+            return AppLocalization.text("Local MLX server could not start. \(detail)")
         case .startupAlreadyInProgress:
-            return "Another MacClipboard instance is already starting the local LLM."
+            return AppLocalization.text("Another MacClipboard instance is already starting the local LLM.")
         case .startupTimedOut:
-            return "The local LLM did not become ready before the startup timeout."
+            return AppLocalization.text("The local LLM did not become ready before the startup timeout.")
         case .serverReturnedEmptyResponse:
-            return "The local LLM returned an empty translation."
+            return AppLocalization.text("The local LLM returned an empty translation.")
         case .invalidResponse:
-            return "The local LLM server returned an unexpected response."
+            return AppLocalization.text("The local LLM server returned an unexpected response.")
         }
     }
 }
@@ -1302,14 +1302,14 @@ private enum CloudTranslationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingAPIKey(let provider):
-            return "No API key is configured for \(provider.displayName)."
+            return AppLocalization.text("No API key is configured for \(provider.displayName).")
         case .requestFailed(let provider, let status, let message):
             if let message, !message.isEmpty {
-                return "\(provider.displayName) request failed (HTTP \(status)): \(message)"
+                return AppLocalization.text("\(provider.displayName) request failed (HTTP \(status)): \(message)")
             }
-            return "\(provider.displayName) request failed (HTTP \(status))."
+            return AppLocalization.text("\(provider.displayName) request failed (HTTP \(status)).")
         case .emptyResponse(let provider):
-            return "\(provider.displayName) returned an empty translation."
+            return AppLocalization.text("\(provider.displayName) returned an empty translation.")
         }
     }
 }
@@ -1543,9 +1543,9 @@ private final class TranslationViewModel: ObservableObject {
 
     private static func initialLoadingMessage(for settings: AppSettings) -> String {
         if let provider = settings.effectiveCloudProvider {
-            return "Translating with \(provider.displayName)..."
+            return AppLocalization.text("Translating with \(provider.displayName)...")
         }
-        return "Preparing local LLM..."
+        return AppLocalization.text("Preparing local LLM...")
     }
 
     func cancel() {
@@ -1570,11 +1570,11 @@ private final class TranslationViewModel: ObservableObject {
             if cloudProvider == nil {
                 progressTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(8))
-                    self?.updateLoadingMessage("Starting local MLX server...")
+                    self?.updateLoadingMessage(AppLocalization.text("Starting local MLX server..."))
                     try? await Task.sleep(for: .seconds(22))
-                    self?.updateLoadingMessage("Loading model into memory...")
+                    self?.updateLoadingMessage(AppLocalization.text("Loading model into memory..."))
                     try? await Task.sleep(for: .seconds(45))
-                    self?.updateLoadingMessage("Still loading local model...")
+                    self?.updateLoadingMessage(AppLocalization.text("Still loading local model..."))
                 }
             } else {
                 progressTask = nil
@@ -1628,6 +1628,7 @@ private final class TranslationViewModel: ObservableObject {
 }
 
 private struct TranslationPopupView: View {
+    @ObservedObject private var settings = AppSettings.shared
     @ObservedObject var viewModel: TranslationViewModel
     let onOpenSettings: () -> Void
 
@@ -1643,13 +1644,16 @@ private struct TranslationPopupView: View {
         .padding(16)
         .frame(minWidth: 420, idealWidth: 520, maxWidth: .infinity, minHeight: 300)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .environment(\.locale, settings.interfaceLanguage.locale)
+        .tint(Color(nsColor: settings.accentColor))
+        .accentColor(Color(nsColor: settings.accentColor))
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             Image(systemName: "text.bubble.fill")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.blue)
+                .foregroundStyle(Color(nsColor: settings.accentColor))
 
             Text("Translation")
                 .font(.system(size: 15, weight: .semibold))
@@ -1680,7 +1684,7 @@ private struct TranslationPopupView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {

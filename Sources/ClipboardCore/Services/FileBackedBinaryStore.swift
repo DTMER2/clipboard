@@ -9,11 +9,11 @@ public enum BinaryStoreError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidBookmark:
-            return "Failed to resolve bookmark URL."
+            return AppLocalization.text("Failed to resolve bookmark URL.")
         case .staleBookmark:
-            return "Bookmark data is stale."
+            return AppLocalization.text("Bookmark data is stale.")
         case .notAFileURL:
-            return "The clipboard file payload is not a file URL."
+            return AppLocalization.text("The clipboard file payload is not a file URL.")
         }
     }
 }
