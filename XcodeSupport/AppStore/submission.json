@@ -18,7 +18,7 @@
   "copyright_owner": "CoreMedica",
   "feature_scope": "Clipboard history, file shelf, AirDrop, Google search, and local/cloud translation with model and endpoint settings retained",
   "sandbox_runtime_verified": true,
-  "privacy_answers_reviewed": false,
+  "privacy_answers_reviewed": true,
   "screenshots_verified": true,
   "localizations": {
     "ja": {
