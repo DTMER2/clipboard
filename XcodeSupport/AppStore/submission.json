@@ -3,7 +3,7 @@
   "bundle_id": "jp.coremedica.macclipboard",
   "category": "public.app-category.productivity",
   "version": "1.2",
-  "build": "6",
+  "build": "7",
   "support_url": "https://macclipboard.coremedica.jp/support/",
   "privacy_policy_url": "https://macclipboard.coremedica.jp/privacy/",
   "price": {
@@ -16,7 +16,7 @@
   "availability": "all_available_countries_and_regions",
   "app_store_connect_configured": false,
   "copyright_owner": "CoreMedica",
-  "feature_scope": "Clipboard history, file shelf, AirDrop, Google search, and local/cloud translation with model and endpoint settings retained",
+  "feature_scope": "Clipboard history, file shelf, AirDrop, Google search, and local/cloud translation of selected text (optional Accessibility access) or copied text, with model and endpoint settings retained",
   "sandbox_runtime_verified": true,
   "privacy_answers_reviewed": true,
   "screenshots_verified": true,
@@ -24,7 +24,7 @@
     "ja": {
       "subtitle": "クリップボード履歴とファイル一時保管",
       "keywords": "クリップボード,コピー,履歴,ファイル,一時保管,AirDrop,翻訳,検索",
-      "description_draft": "コピーしたテキスト・画像・ファイルを履歴から選んで再利用できます。履歴の検索、ピン留め、削除に対応しています。\n\n画面上端の一時保管にはファイルをドラッグして置けます。保管中は元の場所にあるファイルを参照します。一時保管から除外しても、元のファイルは削除されません。AirDropによる共有にも対応しています。\n\nコピーしたテキストや、対応アプリの「サービス」メニューから渡した選択文をGoogleで検索し、日本語・英語へ翻訳できます。Google検索にはGoogle Chromeのインストールが必要です。\n\n翻訳にはローカルモデル、対応サーバー、OpenAI・Google・Anthropicのクラウドサービスを設定できます。モデル名や接続先を選べます。アプリ内のローカルモデル実行にはAppleシリコンと対応するMLXモデルが必要です。モデルは同梱していません。Intel Macでは対応サーバーまたはクラウドサービスを利用できます。クラウド翻訳には各サービスのAPIキーが必要で、利用料金は別途かかる場合があります。外部サービスへ送信するテキストは、そのサービスの規約とプライバシーポリシーに従って扱われます。\n\nmacOS 14以降に対応。日本語と英語の表示を切り替えられます。",
+      "description_draft": "コピーしたテキスト・画像・ファイルを履歴から選んで再利用できます。履歴の検索、ピン留め、削除に対応しています。\n\n画面上端の一時保管にはファイルをドラッグして置けます。保管中は元の場所にあるファイルを参照します。一時保管から除外しても、元のファイルは削除されません。AirDropによる共有にも対応しています。\n\n選択中のテキストやコピーしたテキストを、ショートカットキーでGoogle検索したり、日本語・英語へ翻訳したりできます。選択中のテキストを使うには、システム設定でアクセシビリティを許可してください。許可しない場合はコピーしたテキストを使います。対応アプリの「サービス」メニューからも選択文を渡せます。Google検索にはGoogle Chromeのインストールが必要です。\n\n翻訳にはローカルモデル、対応サーバー、OpenAI・Google・Anthropicのクラウドサービスを設定できます。モデル名や接続先を選べます。アプリ内のローカルモデル実行にはAppleシリコンと対応するMLXモデルが必要です。モデルは同梱していません。Intel Macでは対応サーバーまたはクラウドサービスを利用できます。クラウド翻訳には各サービスのAPIキーが必要で、利用料金は別途かかる場合があります。外部サービスへ送信するテキストは、そのサービスの規約とプライバシーポリシーに従って扱われます。\n\nmacOS 14以降に対応。日本語と英語の表示を切り替えられます。",
       "name": "MacClipboard",
       "support_url": "https://macclipboard.coremedica.jp/support/",
       "privacy_policy_url": "https://macclipboard.coremedica.jp/privacy/"
@@ -32,7 +32,7 @@
     "en": {
       "subtitle": "Clipboard history & file shelf",
       "keywords": "clipboard,copy,history,files,shelf,AirDrop,translation,search",
-      "description_draft": "Reuse copied text, images, and files from clipboard history. Search, pin, and delete history items.\n\nDrag files to the shelf at the top of the screen. Stored items refer to their original locations. Removing an item from the shelf does not delete the original file. Share files with AirDrop.\n\nSearch Google or translate copied text and selected text sent through a supported app's Services menu between Japanese and English. Google search requires Google Chrome to be installed.\n\nConfigure a local model, a compatible server, or cloud translation from OpenAI, Google, or Anthropic. Choose model names and endpoints. In-app local models require Apple silicon and a supported MLX model. Model weights are not included. Intel Macs can use a compatible server or cloud service. Cloud translation requires your own API key; external service fees may apply. Text sent to an external service is handled according to that service's terms and privacy policy.\n\nRequires macOS 14 or later. Switch between English and Japanese.",
+      "description_draft": "Reuse copied text, images, and files from clipboard history. Search, pin, and delete history items.\n\nDrag files to the shelf at the top of the screen. Stored items refer to their original locations. Removing an item from the shelf does not delete the original file. Share files with AirDrop.\n\nPress a shortcut to search Google for the text you have selected or copied, or to translate it between Japanese and English. To use selected text, allow Accessibility access in System Settings; without it, the shortcuts use copied text. You can also send selected text through a supported app's Services menu. Google search requires Google Chrome to be installed.\n\nConfigure a local model, a compatible server, or cloud translation from OpenAI, Google, or Anthropic. Choose model names and endpoints. In-app local models require Apple silicon and a supported MLX model. Model weights are not included. Intel Macs can use a compatible server or cloud service. Cloud translation requires your own API key; external service fees may apply. Text sent to an external service is handled according to that service's terms and privacy policy.\n\nRequires macOS 14 or later. Switch between English and Japanese.",
       "name": "MacClipboard - copy & paste",
       "support_url": "https://macclipboard.coremedica.jp/en/support/",
       "privacy_policy_url": "https://macclipboard.coremedica.jp/en/privacy/"
@@ -44,11 +44,12 @@
   "app_store_connect_registration": "restored",
   "app_store_connect_app_id": "6762105488",
   "app_store_connect_version_id": "d9377418-59c2-4837-adef-ffe03a6d47e3",
-  "app_store_connect_build_id": "5287f56d-50fd-4d74-98a7-ff82e53255de",
-  "app_store_connect_state": "PREPARE_FOR_SUBMISSION",
+  "app_store_connect_build_id": "4cb943b6-4521-43f6-ab65-88714bad4d2b",
+  "app_store_connect_state": "WAITING_FOR_REVIEW",
   "build_processing_state": "VALID",
   "availability_region_count": 175,
   "age_rating": "4+",
   "uses_non_exempt_encryption": false,
-  "screenshot_count": 4
+  "screenshot_count": 4,
+  "review_notes": "MacClipboard is a macOS menu bar utility. No MacClipboard account is required.\n\nClipboard: copy sample text, then press Shift-Command-V to open history. Select an item and copy it, then paste in another app.\n\nFile shelf and AirDrop: move the pointer into the top-center area for one second to open the shelf, or drag a sample file to the top of the screen. Shelf items refer to their original files. Removing a shelf item does not delete that file. AirDrop requires a compatible nearby recipient.\n\nSelected text and Accessibility: the global shortcuts Control-W (translate) and Control-G (Google search) act on the text the user has selected in another app. Only when the user presses one of these shortcuts, MacClipboard reads the focused app's selected text through the Accessibility API (AXSelectedText). If that app does not expose its selection, MacClipboard sends one Command-C to copy it and then restores the previous clipboard contents. Accessibility is used only for this; MacClipboard does not monitor keystrokes or control other apps' windows. The Store build does not execute an external Python runtime.\n\nAccessibility access is optional. Sandboxed apps get no system prompt, so the first time a shortcut is used without access, MacClipboard explains why it is needed and offers to open System Settings > Privacy & Security > Accessibility. Without access, the shortcuts use copied text, and selected text can still be sent through the Services menu (Translate with MacClipboard / Search Google with MacClipboard).\n\nTo test: select text in TextEdit and press Control-W. Click Open System Settings and turn on MacClipboard under Accessibility. Select text again and press Control-W to see its translation. Without access, copy text and press Control-W to translate the copied text.\n\nGoogle search: select or copy text and press Control-G. Google Chrome must be installed.\n\nTranslation: Settings retain provider, API key, model name and endpoint options. Cloud translation connects directly to the user's selected OpenAI, Google or Anthropic account. A compatible running server can also be configured. In-app model execution uses MLX Swift, requires Apple silicon, and loads a user-selected supported MLX model folder. Model weights are not bundled. Intel Macs use a compatible server or cloud provider. Selected or copied text is sent only to the provider the user configures; the developer does not collect it.\n\nSupport and privacy details: https://macclipboard.coremedica.jp/en/support/ and https://macclipboard.coremedica.jp/en/privacy/"
 }
