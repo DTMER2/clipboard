@@ -1,7 +1,5 @@
 import AppKit
-#if !APP_STORE
 import ApplicationServices
-#endif
 import Carbon.HIToolbox
 import ClipboardCore
 import Foundation
@@ -28,13 +26,30 @@ enum SelectedTextLookupError: LocalizedError {
     }
 }
 
-#if !APP_STORE
 @MainActor
 struct SelectedTextReader {
+#if APP_STORE
+    private static var hasRequestedAccessibility = false
+#endif
+
     func readCurrentSelection(promptForAccessibility: Bool = false) throws -> SelectedTextContext {
+#if APP_STORE
+        // Sandboxed apps get no system prompt, so guide the user once per launch and
+        // keep the shortcut usable with copied text until access is allowed.
+        guard isAccessibilityTrusted(prompt: false) else {
+            if !Self.hasRequestedAccessibility {
+                Self.hasRequestedAccessibility = true
+                if Self.askToOpenAccessibilitySettings() {
+                    throw SelectedTextLookupError.accessibilityPermissionRequired
+                }
+            }
+            return try Self.context(from: .general)
+        }
+#else
         guard isAccessibilityTrusted(prompt: promptForAccessibility) else {
             throw SelectedTextLookupError.accessibilityPermissionRequired
         }
+#endif
 
         guard let frontmostApplication = NSWorkspace.shared.frontmostApplication else {
             throw SelectedTextLookupError.frontmostApplicationUnavailable
@@ -57,6 +72,25 @@ struct SelectedTextReader {
             return SelectedTextContext(text: text, anchorRect: mouseAnchorRect())
         }
     }
+
+#if APP_STORE
+    /// Returns true when the user chose to open System Settings.
+    private static func askToOpenAccessibilitySettings() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = AppLocalization.text("Allow Accessibility to use selected text")
+        alert.informativeText = AppLocalization.text("Turn on MacClipboard in System Settings > Privacy & Security > Accessibility. Until then, search and translation shortcuts use copied text.")
+        alert.addButton(withTitle: AppLocalization.text("Open System Settings"))
+        alert.addButton(withTitle: AppLocalization.text("Use Copied Text"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            return false
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+        return true
+    }
+#endif
 
     private func isAccessibilityTrusted(prompt: Bool) -> Bool {
         let options = ["AXTrustedCheckOptionPrompt": prompt] as CFDictionary
@@ -310,8 +344,6 @@ private struct PasteboardSnapshot {
         }
     }
 }
-
-#endif
 
 private struct LocalLLMConfiguration {
     let configuredBaseURL: String

@@ -7,12 +7,7 @@ struct SelectedTextContext {
 }
 
 #if APP_STORE
-@MainActor
-struct SelectedTextReader {
-    func readCurrentSelection(promptForAccessibility: Bool = false) throws -> SelectedTextContext {
-        try Self.context(from: .general)
-    }
-
+extension SelectedTextReader {
     static func context(from pasteboard: NSPasteboard) throws -> SelectedTextContext {
         guard let text = pasteboard.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

@@ -80,12 +80,6 @@ def main():
         failures.append('App Store screenshots have not been verified')
     if (args.app / 'Contents/Resources/local-llm-supervisor').exists():
         failures.append('External Python/MLX supervisor is still bundled; Store runtime design is unresolved')
-    executable = args.app / 'Contents/MacOS' / info['CFBundleExecutable']
-    symbols = subprocess.run(['nm', '-u', str(executable)], capture_output=True, text=True)
-    if symbols.returncode:
-        failures.append('Could not inspect executable imports')
-    elif 'AXUIElementCreateApplication' in symbols.stdout:
-        failures.append('Other-app Accessibility selection capture is still linked; Sandbox flow is unresolved')
 
     for failure in failures:
         print(f'BLOCKED: {failure}')

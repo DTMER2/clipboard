@@ -3676,6 +3676,86 @@
         }
       }
     },
+    "Allow Accessibility to use selected text" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Accessibility to use selected text"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択中のテキストを使うにはアクセシビリティを許可してください"
+          }
+        }
+      }
+    },
+    "Turn on MacClipboard in System Settings > Privacy & Security > Accessibility. Until then, search and translation shortcuts use copied text." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on MacClipboard in System Settings > Privacy & Security > Accessibility. Until then, search and translation shortcuts use copied text."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム設定 >「プライバシーとセキュリティ」>「アクセシビリティ」でMacClipboardをオンにしてください。許可するまでは、検索・翻訳のショートカットはコピーしたテキストを使います。"
+          }
+        }
+      }
+    },
+    "Open System Settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open System Settings"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システム設定を開く"
+          }
+        }
+      }
+    },
+    "Use Copied Text" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Copied Text"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーしたテキストを使う"
+          }
+        }
+      }
+    },
+    "Search and translation shortcuts use selected text when Accessibility access is allowed, and copied text otherwise. Escape cancels shortcut recording." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search and translation shortcuts use selected text when Accessibility access is allowed, and copied text otherwise. Escape cancels shortcut recording."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセシビリティを許可すると、検索・翻訳のショートカットは選択中のテキストを使います。許可しない場合はコピーしたテキストを使います。Escapeでキーの記録を取り消します。"
+          }
+        }
+      }
+    },
     "Search and translation shortcuts use copied text. To use selected text, choose MacClipboard from the Services menu. Escape cancels shortcut recording." : {
       "extractionState" : "stale",
       "localizations" : {

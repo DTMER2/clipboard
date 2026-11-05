@@ -312,7 +312,7 @@ struct SettingsView: View {
                                   defaultValue: AppSettings.defaultLookupHotkeyConfiguration,
                                   target: .lookupHotkey)
 #if APP_STORE
-                detail("Search and translation shortcuts use copied text. To use selected text, choose MacClipboard from the Services menu. Escape cancels shortcut recording.")
+                detail("Search and translation shortcuts use selected text when Accessibility access is allowed, and copied text otherwise. Escape cancels shortcut recording.")
 #else
                 detail("Record a key combination. Escape cancels. Search and translation require Accessibility access.")
 #endif
