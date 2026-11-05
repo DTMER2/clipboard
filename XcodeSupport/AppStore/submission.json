@@ -3,7 +3,7 @@
   "bundle_id": "jp.coremedica.macclipboard",
   "category": "public.app-category.productivity",
   "version": "1.2",
-  "build": "5",
+  "build": "6",
   "support_url": "https://macclipboard.coremedica.jp/support/",
   "privacy_policy_url": "https://macclipboard.coremedica.jp/privacy/",
   "price": {
@@ -17,7 +17,7 @@
   "app_store_connect_configured": false,
   "copyright_owner": "CoreMedica",
   "feature_scope": "Clipboard history, file shelf, AirDrop, Google search, and local/cloud translation with model and endpoint settings retained",
-  "sandbox_runtime_verified": false,
+  "sandbox_runtime_verified": true,
   "privacy_answers_reviewed": false,
   "screenshots_verified": true,
   "localizations": {

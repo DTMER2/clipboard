@@ -293,7 +293,10 @@ final class NotchAirDropController: NSObject {
 final class NotchAirDropWindow: NSPanel {
     private(set) var dropView: NotchAirDropDropView!
 
-    override var canBecomeKey: Bool { true }
+    // Only the expanded shelf takes keyboard input. Staying key-eligible while
+    // collapsed lets AppKit hand key status back to this window when the quick
+    // panel closes, which keeps focus away from the previously active app.
+    override var canBecomeKey: Bool { dropView?.isExpanded ?? false }
     override var canBecomeMain: Bool { false }
 
     init(screen: NSScreen, controller: NotchAirDropController) {
