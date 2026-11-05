@@ -29,6 +29,12 @@ public final class PasteboardReader: PasteboardReading {
     }
 
     public func readPayload(sourceAppBundleID: String?) throws -> ClipboardPayload? {
+        // A folder may also advertise an image (for example, its icon).
+        // Preserve the folder URL so it can be pasted in Finder.
+        if let url = readPrimaryFileURL(),
+           (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            return try makeFilePayload(for: url, sourceAppBundleID: sourceAppBundleID)
+        }
         let directImageRepresentation = readDirectImageRepresentation()
         let hasImageRepresentation = directImageRepresentation != nil || canReadImageFallback()
         let preferImagePayload = shouldPreferImagePayload(

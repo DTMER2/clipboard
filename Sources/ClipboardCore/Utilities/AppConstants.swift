@@ -11,7 +11,6 @@ public enum AppConstants {
     public static let maxBinaryBytes = 100 * 1024 * 1024
     public static let xpcServiceName = "jp.coremedica.macclipboard.copyhelper"
     public static let widgetCopyNotificationName = "jp.coremedica.macclipboard.widget.copyitem"
-    public static let widgetCopyNotificationItemIDKey = "itemID"
     public static let widgetPendingCopyItemIDKey = "widget.pendingCopy.itemID"
     public static let widgetCopyURLScheme = "macclipboard"
     public static let widgetCopyURLHost = "copy"

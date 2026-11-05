@@ -1,0 +1,9 @@
+{
+  "id" : "b5476056-61e8-40df-bd5e-bebb44b86cc8",
+  "targets" : [
+    {
+      "id" : "0BEC31A6-4612-4A88-807B-74FAF5BB24DF",
+      "name" : "MacClipboardApp"
+    }
+  ]
+}

@@ -10,6 +10,32 @@ struct PasteboardReaderTests {
     private static let legacyFilenamesPasteboardType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
 
     @Test
+    func folderWithImageRepresentationRoundTripsAsFileURL() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let folder = root.appendingPathComponent("Example Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("contents".utf8).write(to: folder.appendingPathComponent("child.txt"))
+        let source = NSPasteboard.withUniqueName()
+        let destination = NSPasteboard.withUniqueName()
+        defer { source.releaseGlobally(); destination.releaseGlobally() }
+        source.declareTypes([.png, Self.fileURLPasteboardType], owner: nil)
+        #expect(source.setData(try makeImageData(type: .png), forType: .png))
+        #expect(source.setString(folder.absoluteString, forType: Self.fileURLPasteboardType))
+        let store = FileBackedBinaryStore(baseFolderURL: root)
+        let result = try PasteboardReader(pasteboard: source, binaryStore: store).readPayload(sourceAppBundleID: nil)
+        let payload = try #require(result)
+        #expect(payload.kind == .file)
+        let reference = try #require(payload.binaryRef)
+        #expect(UTType(try #require(reference.uti))?.conforms(to: .directory) == true)
+        try ClipboardWriter(pasteboard: destination, binaryStore: store).copy(payload: CopyPayload(kind: payload.kind, binaryRef: reference))
+        let urls = try #require(destination.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])
+        #expect(urls.first?.standardizedFileURL == folder.standardizedFileURL)
+        #expect(FileManager.default.fileExists(atPath: try #require(urls.first).appendingPathComponent("child.txt").path))
+    }
+
+    @Test
     func readsPNGImageDataFromPasteboard() throws {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("PasteboardReaderTests-\(UUID().uuidString)"))
         pasteboard.clearContents()

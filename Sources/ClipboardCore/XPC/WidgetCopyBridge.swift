@@ -17,8 +17,8 @@ public enum WidgetCopyBridge {
         sharedDefaults()?.set(itemID.uuidString, forKey: AppConstants.widgetPendingCopyItemIDKey)
         DistributedNotificationCenter.default().postNotificationName(
             notificationName,
-            object: nil,
-            userInfo: [AppConstants.widgetCopyNotificationItemIDKey: itemID.uuidString],
+            object: itemID.uuidString,
+            userInfo: nil,
             deliverImmediately: true
         )
     }
@@ -45,17 +45,6 @@ public enum WidgetCopyBridge {
             return
         }
         defaults.removeObject(forKey: AppConstants.widgetPendingCopyItemIDKey)
-    }
-
-    public static func extractItemID(from userInfo: [AnyHashable: Any]?) -> UUID? {
-        guard
-            let userInfo,
-            let rawID = userInfo[AppConstants.widgetCopyNotificationItemIDKey] as? String,
-            let id = UUID(uuidString: rawID)
-        else {
-            return nil
-        }
-        return id
     }
 
     public static func extractItemID(from url: URL) -> UUID? {

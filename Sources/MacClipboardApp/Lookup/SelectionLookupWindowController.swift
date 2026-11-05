@@ -1,14 +1,12 @@
 import AppKit
+#if !APP_STORE
 import ApplicationServices
+#endif
 import Carbon.HIToolbox
 import ClipboardCore
 import Foundation
+import QuartzCore
 import SwiftUI
-
-struct SelectedTextContext {
-    let text: String
-    let anchorRect: CGRect
-}
 
 enum SelectedTextLookupError: LocalizedError {
     case accessibilityPermissionRequired
@@ -30,6 +28,7 @@ enum SelectedTextLookupError: LocalizedError {
     }
 }
 
+#if !APP_STORE
 @MainActor
 struct SelectedTextReader {
     func readCurrentSelection(promptForAccessibility: Bool = false) throws -> SelectedTextContext {
@@ -312,6 +311,8 @@ private struct PasteboardSnapshot {
     }
 }
 
+#endif
+
 private struct LocalLLMConfiguration {
     let configuredBaseURL: String
     let modelPath: String
@@ -329,7 +330,7 @@ private struct LocalLLMConfiguration {
     }
 }
 
-private struct LocalLLMEndpoint {
+struct LocalLLMEndpoint {
     let baseURL: URL
     let model: String
     let isOwnedByApp: Bool
@@ -340,7 +341,7 @@ private struct LocalTranslationResult {
     let modelLabel: String
 }
 
-private typealias TranslationPartialHandler = @MainActor @Sendable (String) -> Void
+typealias TranslationPartialHandler = @MainActor @Sendable (String) -> Void
 
 private struct LocalLLMSupervisorResult {
     let baseURL: URL
@@ -408,6 +409,44 @@ private final class LocalLLMRuntimeManager {
     ) async throws -> LocalTranslationResult {
         let configuration = LocalLLMConfiguration(settings: settings)
 
+#if APP_STORE
+        if let endpoint = try await findExternalEndpoint(configuration: configuration) {
+            let translatedText = try await LocalLLMClient(session: session, endpoint: endpoint).translate(
+                text: text, onPartialTranslation: onPartialTranslation
+            )
+            return LocalTranslationResult(text: translatedText, modelLabel: endpoint.model)
+        }
+        guard configuration.autoStartEnabled else { throw LocalLLMError.autoStartDisabled }
+#if arch(arm64)
+        let result = try await NativeMLXTranslationRuntime.shared.translate(
+            text: text,
+            modelPath: configuration.modelPath,
+            bookmarkData: configuration.modelBookmarkData,
+            idleTimeoutSeconds: configuration.idleTimeoutSeconds,
+            onPartialTranslation: onPartialTranslation
+        )
+        return LocalTranslationResult(text: result.text, modelLabel: result.modelLabel)
+#else
+        throw LocalLLMError.startupCommandUnavailable(
+            AppLocalization.text("In-app local models require Apple silicon. You can connect to a local LLM server or use cloud translation.")
+        )
+#endif
+#else
+#if arch(arm64) && canImport(MLXLLM)
+        // mlx_lm.server cannot load PLaMo 3 without running the model's Python code,
+        // so these folders use the in-app MLX runtime.
+        if let directory = Self.plamoModelDirectory(configuration: configuration) {
+            guard configuration.autoStartEnabled else { throw LocalLLMError.autoStartDisabled }
+            let result = try await NativeMLXTranslationRuntime.shared.translate(
+                text: text,
+                modelPath: directory.path,
+                bookmarkData: nil,
+                idleTimeoutSeconds: configuration.idleTimeoutSeconds,
+                onPartialTranslation: onPartialTranslation
+            )
+            return LocalTranslationResult(text: result.text, modelLabel: result.modelLabel)
+        }
+#endif
         let endpoint = try await ensureEndpoint(configuration: configuration)
         touchSharedActivity()
         defer { touchSharedActivity() }
@@ -418,14 +457,55 @@ private final class LocalLLMRuntimeManager {
         )
 
         return LocalTranslationResult(text: translatedText, modelLabel: endpoint.model)
+#endif
     }
 
     func shutdownOwnedServerNow() {
+#if APP_STORE
+#if arch(arm64)
+        NativeMLXTranslationRuntime.shared.shutdown()
+#endif
+#else
+#if arch(arm64) && canImport(MLXLLM)
+        NativeMLXTranslationRuntime.shared.shutdown()
+#endif
         Task {
             try? await runSupervisor(arguments: ["stop"], timeout: 10)
         }
+#endif
     }
 
+#if !APP_STORE && arch(arm64) && canImport(MLXLLM)
+    private static func plamoModelDirectory(configuration: LocalLLMConfiguration) -> URL? {
+        let path = configuration.modelPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        var directory: URL?
+        if !path.isEmpty {
+            directory = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        } else if let bookmark = configuration.modelBookmarkData {
+            var isStale = false
+            directory = try? URL(
+                resolvingBookmarkData: bookmark, options: [.withSecurityScope],
+                relativeTo: nil, bookmarkDataIsStale: &isStale
+            )
+        }
+        guard let directory, NativeMLXTranslationRuntime.isPlamo3Model(at: directory) else { return nil }
+        return directory
+    }
+#endif
+
+#if APP_STORE
+    private func findExternalEndpoint(configuration: LocalLLMConfiguration) async throws -> LocalLLMEndpoint? {
+        for baseURL in candidateBaseURLs(configuration: configuration) {
+            try Task.checkCancellation()
+            if let endpoint = try? await discoverEndpoint(at: baseURL, isOwnedByApp: false) {
+                try Task.checkCancellation()
+                return endpoint
+            }
+        }
+        try Task.checkCancellation()
+        return nil
+    }
+#else
     private func ensureEndpoint(configuration: LocalLLMConfiguration) async throws -> LocalLLMEndpoint {
         if let cachedEndpoint,
            let healthy = try? await discoverEndpoint(at: cachedEndpoint.baseURL, isOwnedByApp: cachedEndpoint.isOwnedByApp),
@@ -659,6 +739,8 @@ private final class LocalLLMRuntimeManager {
             .appendingPathComponent(runtimeDirectoryName, isDirectory: true)
     }
 
+#endif
+
     private func discoverEndpoint(at baseURL: URL, isOwnedByApp: Bool) async throws -> LocalLLMEndpoint {
         var request = URLRequest(url: baseURL.appendingPathComponent("models"))
         request.httpMethod = "GET"
@@ -753,6 +835,7 @@ private final class LocalLLMRuntimeManager {
         URL(string: "http://127.0.0.1:\(appManagedPort)/v1")!
     }
 
+#if !APP_STORE
     private func beginModelAccess(configuration: LocalLLMConfiguration) throws -> URL {
         if let bookmarkData = configuration.modelBookmarkData {
             var isStale = false
@@ -781,9 +864,10 @@ private final class LocalLLMRuntimeManager {
         scopedModelURL = nil
         isAccessingScopedModel = false
     }
+#endif
 }
 
-private struct LocalLLMClient {
+struct LocalLLMClient {
     let session: URLSession
     let endpoint: LocalLLMEndpoint
 
@@ -962,19 +1046,32 @@ private struct LocalLLMClient {
 
     private func chatRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
         let singleTerm = Self.isSingleTerm(text)
-        return [
+        var body: [String: Any] = [
             "model": endpoint.model,
             "messages": [
                 [
                     "role": "user",
-                    "content": Self.translationUserPrompt(for: text, expectsJapanese: expectsJapanese)
+                    "content": usesPlamoPrompt
+                        ? text
+                        : Self.translationUserPrompt(for: text, expectsJapanese: expectsJapanese)
                 ]
             ],
             "temperature": 0,
             "max_tokens": Self.estimatedTranslationTokens(for: text),
-            "stop": Self.stopSequences(forSingleTerm: singleTerm),
+            "stop": stopSequences(forSingleTerm: singleTerm),
             "stream": true
         ]
+        if usesPlamoPrompt {
+            // PLaMo's chat template builds PFML3 from the target language.
+            body["chat_template_kwargs"] = ["target_lang": expectsJapanese ? "ja" : "en"]
+        }
+        return body
+    }
+
+    /// PLaMo 3 translation models expect PFML3 prompts instead of an instruction prompt.
+    private var usesPlamoPrompt: Bool {
+        let model = endpoint.model.lowercased()
+        return model.contains("plamo-3") || model.contains("plamo3")
     }
 
     private func completionRequestBody(for text: String, expectsJapanese: Bool) -> [String: Any] {
@@ -985,12 +1082,18 @@ private struct LocalLLMClient {
             "prompt": completionPrompt(for: text, expectsJapanese: expectsJapanese),
             "temperature": 0,
             "max_tokens": Self.estimatedTranslationTokens(for: text),
-            "stop": Self.stopSequences(forSingleTerm: singleTerm),
+            "stop": stopSequences(forSingleTerm: singleTerm),
             "stream": true
         ]
     }
 
     private func completionPrompt(for text: String, expectsJapanese: Bool) -> String {
+        if usesPlamoPrompt {
+            // The server adds <|plamo:bos|>, so the prompt starts at the dataset element.
+            return "<|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input<|plamo:msg|>"
+                + text.trimmingCharacters(in: .whitespacesAndNewlines)
+                + "<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>\(expectsJapanese ? "ja" : "en")<|plamo:msg|>"
+        }
         let sourceLanguage = expectsJapanese ? "English" : "Japanese"
         let targetLanguage = expectsJapanese ? "Japanese" : "English"
         let sourceLanguageCode = expectsJapanese ? "en" : "ja"
@@ -1033,8 +1136,8 @@ private struct LocalLLMClient {
         return min(4096, max(256, Int(ceil(sourceEstimate * 1.6)) + 128))
     }
 
-    private static func stopSequences(forSingleTerm singleTerm: Bool) -> [String] {
-        var sequences = ["<end_of_turn>", "<eos>", "<pad>"]
+    private func stopSequences(forSingleTerm singleTerm: Bool) -> [String] {
+        var sequences = usesPlamoPrompt ? ["<|plamo:tag|>", "<|plamo:bos|>"] : ["<end_of_turn>", "<eos>", "<pad>"]
         if singleTerm {
             sequences.append(contentsOf: [
                 "関連",
@@ -1515,13 +1618,28 @@ private enum TranslationPhase: Equatable {
     case failed(String)
 }
 
+/// A run of translated text that fades in from `start`.
+private struct TranslationTextSegment: Identifiable {
+    let id: Int
+    let text: String
+    let start: Date
+}
+
 @MainActor
 private final class TranslationViewModel: ObservableObject {
+    static let segmentFadeDuration: TimeInterval = 0.35
+
     @Published var selectedText = ""
-    @Published var phase: TranslationPhase = .idle
+    @Published var phase: TranslationPhase = .idle {
+        didSet { updateSegments(for: phase) }
+    }
     @Published var modelLabel: String?
+    @Published private(set) var segments: [TranslationTextSegment] = []
+    private var segmentedText = ""
+    private var nextSegmentID = 0
 
     private var activeTask: Task<Void, Never>?
+    private var requestID: UUID?
     private var lastSettings: AppSettings?
 
     func present(context: SelectedTextContext, settings: AppSettings) {
@@ -1541,6 +1659,43 @@ private final class TranslationViewModel: ObservableObject {
         startTranslation(settings: lastSettings)
     }
 
+    private func updateSegments(for phase: TranslationPhase) {
+        switch phase {
+        case .streaming(let text), .translated(let text):
+            appendSegment(for: text)
+        case .idle, .loading, .failed:
+            segments = []
+            segmentedText = ""
+        }
+    }
+
+    /// Adds only the newly streamed tail so it fades in; a rewritten text is shown at once.
+    private func appendSegment(for text: String) {
+        guard text != segmentedText else { return }
+        nextSegmentID += 1
+        guard !segmentedText.isEmpty, text.hasPrefix(segmentedText) else {
+            let start = segmentedText.isEmpty ? Date() : .distantPast
+            segments = [TranslationTextSegment(id: nextSegmentID, text: text, start: start)]
+            segmentedText = text
+            return
+        }
+        let now = Date()
+        var updated = segments
+        // Merge segments that finished fading so the Text stays small.
+        let settled = updated.prefix { now.timeIntervalSince($0.start) >= Self.segmentFadeDuration }
+        if settled.count > 1 {
+            let merged = TranslationTextSegment(
+                id: settled[settled.startIndex].id, text: settled.map(\.text).joined(), start: .distantPast
+            )
+            updated.replaceSubrange(0 ..< settled.count, with: [merged])
+        }
+        updated.append(TranslationTextSegment(
+            id: nextSegmentID, text: String(text.dropFirst(segmentedText.count)), start: now
+        ))
+        segments = updated
+        segmentedText = text
+    }
+
     private static func initialLoadingMessage(for settings: AppSettings) -> String {
         if let provider = settings.effectiveCloudProvider {
             return AppLocalization.text("Translating with \(provider.displayName)...")
@@ -1549,38 +1704,27 @@ private final class TranslationViewModel: ObservableObject {
     }
 
     func cancel() {
+        requestID = nil
         activeTask?.cancel()
         activeTask = nil
     }
 
-    func copyTranslation() {
-        guard case .translated(let translatedText) = phase else { return }
+    @discardableResult
+    func copyTranslation() -> Bool {
+        guard case .translated(let translatedText) = phase else { return false }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(translatedText, forType: .string)
+        return NSPasteboard.general.setString(translatedText, forType: .string)
     }
 
     private func startTranslation(settings: AppSettings) {
+        let requestID = UUID()
+        self.requestID = requestID
         let text = selectedText
         let cloudProvider = settings.effectiveCloudProvider
         let cloudAPIKey = cloudProvider.map { settings.apiKey(for: $0) } ?? ""
         let cloudModel = cloudProvider.map { settings.model(for: $0) } ?? ""
 
         activeTask = Task { [weak self] in
-            let progressTask: Task<Void, Never>?
-            if cloudProvider == nil {
-                progressTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(8))
-                    self?.updateLoadingMessage(AppLocalization.text("Starting local MLX server..."))
-                    try? await Task.sleep(for: .seconds(22))
-                    self?.updateLoadingMessage(AppLocalization.text("Loading model into memory..."))
-                    try? await Task.sleep(for: .seconds(45))
-                    self?.updateLoadingMessage(AppLocalization.text("Still loading local model..."))
-                }
-            } else {
-                progressTask = nil
-            }
-            defer { progressTask?.cancel() }
-
             do {
                 let result: LocalTranslationResult
                 if let cloudProvider {
@@ -1590,6 +1734,7 @@ private final class TranslationViewModel: ObservableObject {
                         model: cloudModel,
                         text: text,
                         onPartialTranslation: { [weak self] partialText in
+                            guard self?.requestID == requestID else { return }
                             self?.updateStreamingText(partialText)
                         }
                     )
@@ -1598,27 +1743,23 @@ private final class TranslationViewModel: ObservableObject {
                         text: text,
                         settings: settings,
                         onPartialTranslation: { [weak self] partialText in
+                            guard self?.requestID == requestID else { return }
                             self?.updateStreamingText(partialText)
                         }
                     )
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.requestID == requestID else { return }
                 await MainActor.run {
                     self?.modelLabel = result.modelLabel
                     self?.phase = .translated(result.text)
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.requestID == requestID else { return }
                 await MainActor.run {
                     self?.phase = .failed(error.localizedDescription)
                 }
             }
         }
-    }
-
-    private func updateLoadingMessage(_ message: String) {
-        guard case .loading = phase else { return }
-        phase = .loading(message)
     }
 
     private func updateStreamingText(_ text: String) {
@@ -1627,39 +1768,65 @@ private final class TranslationViewModel: ObservableObject {
     }
 }
 
+enum TranslationPopupAppearance {
+    static let width: CGFloat = QuickPanelAppearance.width
+    static let height: CGFloat = 300
+}
+
 private struct TranslationPopupView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject var viewModel: TranslationViewModel
     let onOpenSettings: () -> Void
+    @State private var didCopy = false
+    @State private var copyResetTask: Task<Void, Never>?
+    @State private var isScrollingToTop = false
+    @State private var completionShimmerStart: Date?
+    @State private var contentHeight: CGFloat = 0
+    @State private var viewportHeight: CGFloat = 0
+    // Automatic scrolls run one at a time; requests during a scroll are coalesced.
+    // A scroll counts as finished when the observed offset reaches its target,
+    // because SwiftUI's animation completion fires before AppKit finishes scrolling.
+    @State private var autoScrollTarget: AutoScrollTarget?
+    @State private var autoScrollID = UUID()
+    @State private var scrollMetrics = TranslationScrollMetrics()
+    @State private var isAutoScrollPending = false
+    @State private var isFinishPending = false
+
+    private enum AutoScrollTarget {
+        case end
+        case top
+    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isTranslated: Bool {
+        if case .translated = viewModel.phase { return true }
+        return false
+    }
+
+    private var isStreaming: Bool {
+        if case .streaming = viewModel.phase { return true }
+        return false
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-
+        VStack(alignment: .leading, spacing: 12) {
             content
-                .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             footer
         }
-        .padding(16)
-        .frame(minWidth: 420, idealWidth: 520, maxWidth: .infinity, minHeight: 300)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 28)
+        .padding(.top, 26)
+        .padding(.bottom, 18)
+        .frame(width: TranslationPopupAppearance.width, height: TranslationPopupAppearance.height)
+        .background(TranslationPopupDragArea())
+        .modifier(QuickPanelSurface(shape: RoundedRectangle(cornerRadius: QuickPanelAppearance.cornerRadius, style: .continuous)))
         .environment(\.locale, settings.interfaceLanguage.locale)
         .tint(Color(nsColor: settings.accentColor))
         .accentColor(Color(nsColor: settings.accentColor))
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "text.bubble.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(nsColor: settings.accentColor))
-
-            Text("Translation")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-
-            Spacer()
+        .onDisappear {
+            copyResetTask?.cancel()
+            didCopy = false
         }
     }
 
@@ -1669,17 +1836,16 @@ private struct TranslationPopupView: View {
         case .idle:
             EmptyView()
         case .loading(let message):
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(message)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
-        case .streaming(let partialText):
-            translationText(partialText)
-        case .translated(let translatedText):
-            translationText(translatedText)
+            TranslationSkeleton()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(message)
+        case .streaming, .translated:
+            // One view for both phases keeps the scroll position when generation finishes.
+            translationText(isStreaming: isStreaming)
+                .onAppear {
+                    // A non-streaming provider goes straight from loading to translated.
+                    if isTranslated { startCompletionShimmer() }
+                }
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -1700,26 +1866,223 @@ private struct TranslationPopupView: View {
         }
     }
 
-    private func translationText(_ text: String) -> some View {
-        ScrollView {
-            Text(text)
-                .font(.system(size: 17))
-                .foregroundStyle(.primary)
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private func translationText(isStreaming: Bool) -> some View {
+        GeometryReader { viewport in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(Self.translationStartID)
+                        translationBody
+                            .background {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: TranslationContentHeightKey.self, value: geometry.size.height
+                                    )
+                                }
+                            }
+                        Color.clear
+                            .frame(height: 0)
+                            .id(Self.translationEndID)
+                    }
+                    // Fill the viewport so the empty area below short text can still drag the popup.
+                    .frame(minHeight: viewport.size.height, alignment: .topLeading)
+                    .background(TranslationPopupDragArea())
+                }
+                .modifier(TranslationScrollObserver { metrics in
+                    scrollMetrics = metrics
+                    checkAutoScrollCompletion(proxy: proxy)
+                })
+                // Automatic scrolling should not flash the scroller.
+                .scrollIndicators(isStreaming || isScrollingToTop ? .hidden : .automatic)
+                .onAppear {
+                    viewportHeight = viewport.size.height
+                    autoScrollTarget = nil
+                    isAutoScrollPending = false
+                    isFinishPending = false
+                }
+                .onChange(of: viewport.size.height) { _, height in
+                    viewportHeight = height
+                }
+                .onPreferenceChange(TranslationContentHeightKey.self) { height in
+                    MainActor.assumeIsolated {
+                        contentHeight = height
+                        // Scroll only when a new line is added, not on every streamed token.
+                        guard isStreaming, height > viewportHeight else { return }
+                        requestAutoScroll(proxy: proxy)
+                    }
+                }
+                .onChange(of: isTranslated) { _, translated in
+                    guard translated else { return }
+                    finishTranslation(proxy: proxy)
+                }
+            }
         }
-        .frame(maxHeight: 260)
+    }
+
+    private static let translationStartID = "translationStart"
+    private static let translationEndID = "translationEnd"
+    private static let scrollToTopDuration: TimeInterval = 0.5
+    private static let completionShimmerDuration: TimeInterval = 1.4
+
+    /// Follows the end of the streamed text without starting a scroll over a running one.
+    private func requestAutoScroll(proxy: ScrollViewProxy) {
+        guard isStreaming else { return }
+        guard autoScrollTarget == nil else {
+            isAutoScrollPending = true
+            return
+        }
+        beginAutoScroll(.end, proxy: proxy)
+    }
+
+    /// Lets a running auto-scroll finish, scrolls back to the beginning, then highlights.
+    private func finishTranslation(proxy: ScrollViewProxy) {
+        isAutoScrollPending = false
+        guard autoScrollTarget == nil else {
+            isFinishPending = true
+            return
+        }
+        scrollToTopThenShimmer(proxy: proxy)
+    }
+
+    private func scrollToTopThenShimmer(proxy: ScrollViewProxy) {
+        guard contentHeight > viewportHeight + 1 else {
+            startCompletionShimmer()
+            return
+        }
+        isScrollingToTop = true
+        beginAutoScroll(.top, proxy: proxy)
+    }
+
+    private func beginAutoScroll(_ target: AutoScrollTarget, proxy: ScrollViewProxy) {
+        let id = UUID()
+        autoScrollID = id
+        autoScrollTarget = target
+        let duration = target == .top ? Self.scrollToTopDuration : 0.3
+        withAnimation(.easeOut(duration: duration)) {
+            switch target {
+            case .end: proxy.scrollTo(Self.translationEndID, anchor: .bottom)
+            case .top: proxy.scrollTo(Self.translationStartID, anchor: .top)
+            }
+        }
+        // Already at the top means no offset change will arrive. A scroll to the end
+        // always moves (the text just grew), and its metrics may still be stale here.
+        if target == .top { checkAutoScrollCompletion(proxy: proxy) }
+        // macOS 14 cannot observe the offset, so it waits for the animation duration.
+        // Newer systems use the timeout only as a safety net.
+        let timeout = TranslationScrollObserver.isSupported ? duration + 0.6 : duration + 0.05
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard autoScrollID == id, autoScrollTarget != nil else { return }
+            completeAutoScroll(proxy: proxy)
+        }
+    }
+
+    private func checkAutoScrollCompletion(proxy: ScrollViewProxy) {
+        guard let autoScrollTarget else { return }
+        let reached: Bool
+        switch autoScrollTarget {
+        case .top:
+            reached = scrollMetrics.offset <= 0.5
+        case .end:
+            reached = scrollMetrics.offset >= scrollMetrics.maxOffset - 0.5
+        }
+        if reached { completeAutoScroll(proxy: proxy) }
+    }
+
+    private func completeAutoScroll(proxy: ScrollViewProxy) {
+        let finished = autoScrollTarget
+        autoScrollTarget = nil
+        autoScrollID = UUID()
+        if finished == .top {
+            isScrollingToTop = false
+            startCompletionShimmer()
+        } else if isFinishPending {
+            isFinishPending = false
+            scrollToTopThenShimmer(proxy: proxy)
+        } else if isAutoScrollPending {
+            isAutoScrollPending = false
+            requestAutoScroll(proxy: proxy)
+        }
+    }
+
+    private func startCompletionShimmer() {
+        guard !reduceMotion else { return }
+        let start = Date()
+        completionShimmerStart = start
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.completionShimmerDuration + 0.1))
+            if completionShimmerStart == start { completionShimmerStart = nil }
+        }
+    }
+
+    @ViewBuilder
+    private var translationBody: some View {
+        if #available(macOS 15.0, *) {
+            animatedTranslationBody
+        } else {
+            styled(Text(verbatim: viewModel.segments.map(\.text).joined()))
+        }
+    }
+
+    /// Fades streamed text and plays the completion shimmer at draw time, so the
+    /// animation never re-lays out the text (which made scrolling stutter).
+    @available(macOS 15.0, *)
+    private var animatedTranslationBody: some View {
+        let segments = viewModel.segments
+        let now = Date()
+        let isFading = segments.contains {
+            now.timeIntervalSince($0.start) < TranslationViewModel.segmentFadeDuration
+        }
+        let shimmerStart = completionShimmerStart
+        let isShimmering = shimmerStart.map { now.timeIntervalSince($0) < Self.completionShimmerDuration } ?? false
+        let text = segments.reduce(Text(verbatim: "")) { text, segment in
+            text + Text(verbatim: segment.text)
+                .customAttribute(TranslationSegmentStartAttribute(start: segment.start))
+        }
+        let accent = (settings.accentColor.usingColorSpace(.sRGB) ?? .controlAccentColor)
+        let tint = (Double(accent.redComponent), Double(accent.greenComponent), Double(accent.blueComponent))
+        return TimelineView(.animation(minimumInterval: nil, paused: !isFading && !isShimmering)) { context in
+            let shimmerProgress = shimmerStart
+                .map { context.date.timeIntervalSince($0) / Self.completionShimmerDuration }
+                .flatMap { (0 ..< 1).contains($0) ? $0 : nil }
+            styled(text.textRenderer(TranslationTextRenderer(
+                now: context.date,
+                fadeDuration: TranslationViewModel.segmentFadeDuration,
+                shimmerProgress: shimmerProgress,
+                tint: tint,
+                visibleHeight: viewportHeight
+            )))
+        }
+    }
+
+    private func styled(_ text: some View) -> some View {
+        text
+            .font(.system(size: 14))
+            .foregroundStyle(.primary)
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var footer: some View {
         HStack(spacing: 10) {
             if let modelLabel = viewModel.modelLabel {
-                Text(modelLabel)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(modelLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    // Attribution required by the PLaMo Community License.
+                    if modelLabel.localizedCaseInsensitiveContains("plamo") {
+                        Text(verbatim: "Built with PLaMo")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
             } else {
                 Text("Local LLM")
                     .font(.system(size: 11))
@@ -1729,13 +2092,40 @@ private struct TranslationPopupView: View {
             Spacer(minLength: 8)
 
             Button {
-                viewModel.copyTranslation()
+                copyTranslation()
             } label: {
-                Label("Copy", systemImage: "doc.on.doc")
-                    .labelStyle(.iconOnly)
+                copyIcon
+                    .font(.system(size: 14))
+                    .foregroundStyle(.primary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(!canCopy)
+            .opacity(canCopy ? 1 : 0.35)
             .help("Copy")
+            .accessibilityLabel("Copy")
+        }
+    }
+
+    @ViewBuilder
+    private var copyIcon: some View {
+        let icon = Image(systemName: didCopy ? "doc.on.doc.fill" : "doc.on.doc")
+        if #available(macOS 15.0, *) {
+            icon.contentTransition(.symbolEffect(.replace.magic(fallback: .downUp.byLayer), options: .nonRepeating))
+        } else {
+            icon.contentTransition(.symbolEffect(.replace))
+        }
+    }
+
+    private func copyTranslation() {
+        guard viewModel.copyTranslation() else { return }
+        copyResetTask?.cancel()
+        withAnimation { didCopy = true }
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            withAnimation { didCopy = false }
         }
     }
 
@@ -1751,6 +2141,223 @@ private struct TranslationPopupView: View {
 private final class TranslationPopupWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+}
+
+@available(macOS 15.0, *)
+private struct TranslationSegmentStartAttribute: TextAttribute {
+    let start: Date
+}
+
+/// Draws translated text with per-segment fade-in and the completion shimmer.
+/// The shimmer treats the visible text block as one rectangle: a soft band crosses it
+/// from the top-leading corner to the bottom-trailing corner, lighting the area and
+/// letting glyphs under the band grow slightly and take the accent color.
+@available(macOS 15.0, *)
+private struct TranslationTextRenderer: TextRenderer {
+    var now: Date
+    var fadeDuration: TimeInterval
+    var shimmerProgress: Double?
+    var tint: (red: Double, green: Double, blue: Double)
+    /// Height of the scroll viewport, so the sweep spans what is on screen.
+    var visibleHeight: CGFloat
+
+    private static let bandSigma = 0.2
+    private static let sheenOpacity = 0.14
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        var block = CGRect.null
+        for line in layout {
+            block = block.union(line.typographicBounds.rect)
+        }
+        if block.isNull { block = CGRect(x: 0, y: 0, width: 1, height: 1) }
+        if visibleHeight > 0 {
+            block.size.height = min(block.height, visibleHeight - block.minY)
+        }
+        block.size.width = max(block.width, 1)
+        block.size.height = max(block.height, 1)
+
+        // 0 at the top-leading corner and 1 at the bottom-trailing corner, whatever the
+        // aspect ratio, so the band always runs corner to corner across the whole block.
+        func position(_ point: CGPoint) -> Double {
+            Double(((point.x - block.minX) / block.width + (point.y - block.minY) / block.height) / 2)
+        }
+        let bandCenter = shimmerProgress.map { progress -> Double in
+            let eased = progress * progress * (3 - 2 * progress)
+            return -0.45 + eased * 1.9
+        }
+        if let bandCenter {
+            drawSheen(in: &context, block: block, bandCenter: bandCenter)
+        }
+        var tintMatrix = ColorMatrix()
+        tintMatrix.r1 = 0; tintMatrix.r2 = 0; tintMatrix.r3 = 0; tintMatrix.r5 = Float(tint.red)
+        tintMatrix.g1 = 0; tintMatrix.g2 = 0; tintMatrix.g3 = 0; tintMatrix.g5 = Float(tint.green)
+        tintMatrix.b1 = 0; tintMatrix.b2 = 0; tintMatrix.b3 = 0; tintMatrix.b5 = Float(tint.blue)
+
+        for line in layout {
+            for run in line {
+                let start = run[TranslationSegmentStartAttribute.self]?.start ?? .distantPast
+                let alpha = min(1, max(0, now.timeIntervalSince(start) / fadeDuration))
+                for glyph in run {
+                    var glyphContext = context
+                    glyphContext.opacity = alpha
+                    guard let bandCenter else {
+                        glyphContext.draw(glyph)
+                        continue
+                    }
+                    let rect = glyph.typographicBounds.rect
+                    let offset = position(CGPoint(x: rect.midX, y: rect.midY)) - bandCenter
+                    let strength = exp(-pow(offset / Self.bandSigma, 2))
+                    let scale = 1 + 0.1 * strength
+                    glyphContext.translateBy(x: rect.midX, y: rect.midY)
+                    glyphContext.scaleBy(x: scale, y: scale)
+                    glyphContext.translateBy(x: -rect.midX, y: -rect.midY)
+                    glyphContext.draw(glyph)
+                    if strength > 0.01 {
+                        var tinted = glyphContext
+                        tinted.opacity = alpha * strength
+                        tinted.addFilter(.colorMatrix(tintMatrix))
+                        tinted.draw(glyph)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fills the block with a soft accent glow centered on the band. The gradient axis
+    /// is chosen so its stripes match `position`, i.e. run parallel to the other diagonal.
+    private func drawSheen(in context: inout GraphicsContext, block: CGRect, bandCenter: Double) {
+        let w = Double(block.width)
+        let h = Double(block.height)
+        let k = 2 / (1 / (w * w) + 1 / (h * h))
+        let axis = CGVector(dx: k / w, dy: k / h)
+        let reach = Self.bandSigma * 2.2
+        func point(at value: Double) -> CGPoint {
+            CGPoint(x: block.minX + axis.dx * value, y: block.minY + axis.dy * value)
+        }
+        let color = Color(.sRGB, red: tint.red, green: tint.green, blue: tint.blue)
+        let stops = (0 ... 10).map { index -> Gradient.Stop in
+            let location = Double(index) / 10
+            let offset = (location * 2 - 1) * reach
+            let opacity = Self.sheenOpacity * exp(-pow(offset / Self.bandSigma, 2))
+            return Gradient.Stop(color: color.opacity(opacity), location: location)
+        }
+        context.fill(
+            Path(roundedRect: block, cornerRadius: 4, style: .continuous),
+            with: .linearGradient(
+                Gradient(stops: stops),
+                startPoint: point(at: bandCenter - reach),
+                endPoint: point(at: bandCenter + reach)
+            )
+        )
+    }
+}
+
+private struct TranslationScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var maxOffset: CGFloat = 0
+}
+
+/// Reports the real scroll position, which follows AppKit's scroll animation
+/// (SwiftUI's animation completion fires as soon as the scroll starts).
+private struct TranslationScrollObserver: ViewModifier {
+    static var isSupported: Bool {
+        if #available(macOS 15.0, *) { return true }
+        return false
+    }
+
+    let onChange: @MainActor (TranslationScrollMetrics) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.onScrollGeometryChange(for: TranslationScrollMetrics.self) { geometry in
+                TranslationScrollMetrics(
+                    offset: geometry.contentOffset.y,
+                    maxOffset: max(0, geometry.contentSize.height - geometry.containerSize.height)
+                )
+            } action: { _, metrics in
+                onChange(metrics)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct TranslationContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Three shimmering placeholder lines shown while a translation is loading.
+private struct TranslationSkeleton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let lineWidths: [CGFloat] = [1.0, 0.92, 0.6]
+    private static let shimmerPeriod: TimeInterval = 1.4
+
+    var body: some View {
+        GeometryReader { geometry in
+            TimelineView(.animation(minimumInterval: nil, paused: reduceMotion)) { context in
+                let width = geometry.size.width
+                let phase = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: Self.shimmerPeriod) / Self.shimmerPeriod
+                lines(width: width)
+                    .foregroundStyle(Color.primary.opacity(0.10))
+                    .overlay {
+                        // A highlight band sweeps left to right, clipped to the line shapes.
+                        LinearGradient(
+                            colors: [.clear, Color.primary.opacity(0.14), .clear],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: width * 0.5)
+                        .offset(x: (phase * 1.5 - 0.5) * width)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .opacity(reduceMotion ? 0 : 1)
+                        .mask { lines(width: width) }
+                    }
+            }
+        }
+    }
+
+    private func lines(width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Self.lineWidths.indices, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .frame(width: width * Self.lineWidths[index], height: 12)
+            }
+        }
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Lets the popup be dragged from anywhere that is not text or a control.
+private struct TranslationPopupDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// Transparent margin around the popup so the scale animation and shadow are not clipped.
+@MainActor
+private final class TranslationPopupCanvasView: NSView {
+    var onClickOutside: (() -> Void)?
+    weak var panelContentView: NSView?
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let panelContentView, !panelContentView.frame.contains(point) else { return }
+        onClickOutside?()
+    }
 }
 
 @MainActor
@@ -1775,6 +2382,12 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
     private weak var previouslyActiveApplication: NSRunningApplication?
     private var shieldWindows: [TranslationPopupShieldWindow] = []
     private var isClosingProgrammatically = false
+    private var isShown = false
+    private var transitionID = UUID()
+    private static let canvasSize = NSSize(
+        width: ceil(TranslationPopupAppearance.width * QuickPanelAppearance.animationCanvasScale),
+        height: ceil(TranslationPopupAppearance.height * QuickPanelAppearance.animationCanvasScale)
+    )
 
     init(settings: AppSettings, onOpenSettings: @escaping () -> Void) {
         self.settings = settings
@@ -1787,8 +2400,8 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
             )
         )
         self.popupWindow = TranslationPopupWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340),
-            styleMask: [.titled, .resizable, .fullSizeContentView],
+            contentRect: NSRect(origin: .zero, size: Self.canvasSize),
+            styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
         )
@@ -1802,26 +2415,39 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
             }
         )
 
+        host.view.wantsLayer = true
+        host.view.layer?.masksToBounds = false
+        let canvas = TranslationPopupCanvasView(frame: NSRect(origin: .zero, size: Self.canvasSize))
+        let container = NSViewController()
+        container.view = canvas
+        container.addChild(host)
+        canvas.addSubview(host.view)
+        canvas.panelContentView = host.view
+        canvas.onClickOutside = { [weak self] in self?.hide() }
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            host.view.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            host.view.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
+            host.view.widthAnchor.constraint(equalToConstant: TranslationPopupAppearance.width),
+            host.view.heightAnchor.constraint(equalToConstant: TranslationPopupAppearance.height)
+        ])
+
         popupWindow.title = ""
-        popupWindow.titleVisibility = .hidden
-        popupWindow.titlebarAppearsTransparent = true
-        popupWindow.standardWindowButton(.closeButton)?.isHidden = true
-        popupWindow.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        popupWindow.standardWindowButton(.zoomButton)?.isHidden = true
         popupWindow.isMovableByWindowBackground = true
         popupWindow.isOpaque = false
         popupWindow.backgroundColor = .clear
-        popupWindow.hasShadow = true
+        popupWindow.hasShadow = false
+        popupWindow.animationBehavior = .none
         popupWindow.level = .floating
         popupWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         popupWindow.isReleasedWhenClosed = false
-        popupWindow.minSize = NSSize(width: 420, height: 300)
-        popupWindow.contentViewController = host
+        popupWindow.hidesOnDeactivate = false
+        popupWindow.contentViewController = container
         popupWindow.delegate = self
     }
 
     func show(for context: SelectedTextContext) {
-        hide(restoreApplication: false, cancelTranslation: true)
+        hide(restoreApplication: false, cancelTranslation: true, animated: false)
         capturePreviouslyActiveApplication()
         viewModel.present(context: context, settings: settings)
         showPopup(at: NSEvent.mouseLocation)
@@ -1831,19 +2457,41 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
         hide(restoreApplication: true, cancelTranslation: true)
     }
 
-    private func hide(restoreApplication: Bool, cancelTranslation: Bool) {
+    private func hide(restoreApplication: Bool, cancelTranslation: Bool, animated: Bool = true) {
         if cancelTranslation {
             viewModel.cancel()
         }
-        guard popupWindow.isVisible else {
-            teardownShieldWindows()
-            if restoreApplication {
-                restorePreviouslyActiveApplication()
-            }
+        teardownShieldWindows()
+        transitionID = UUID()
+        let hidingTransitionID = transitionID
+        let wasShown = isShown
+        isShown = false
+
+        guard wasShown, animated, popupWindow.isVisible else {
+            finishHiding(restoreApplication: restoreApplication)
             return
         }
+
+        // Same dismissal as the quick panel: grow slightly while fading out.
+        popupWindow.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = QuickPanelAppearance.disappearanceDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            PanelScaleAnimation.animate(
+                host.view, key: "translationPopupScale", to: QuickPanelAppearance.dismissalScale,
+                duration: QuickPanelAppearance.disappearanceDuration
+            )
+            popupWindow.animator().alphaValue = 0.0
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isShown, self.transitionID == hidingTransitionID else { return }
+                self.finishHiding(restoreApplication: restoreApplication)
+            }
+        }
+    }
+
+    private func finishHiding(restoreApplication: Bool) {
         isClosingProgrammatically = true
-        teardownShieldWindows()
         popupWindow.orderOut(nil)
         isClosingProgrammatically = false
         if restoreApplication {
@@ -1872,13 +2520,23 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
 
     private func showPopup(at point: NSPoint) {
         positionPopup(near: point)
-        NSApp.activate(ignoringOtherApps: true)
+        // Like the quick panel, take key focus without activating the app.
         installShieldWindows(around: popupWindow)
+        transitionID = UUID()
+        isShown = true
+        popupWindow.ignoresMouseEvents = false
         popupWindow.alphaValue = 0.0
         popupWindow.orderFrontRegardless()
         popupWindow.makeKeyAndOrderFront(nil)
+        popupWindow.contentView?.layoutSubtreeIfNeeded()
+        // Same appearance as the quick panel: spring down from a larger scale while fading in.
+        PanelScaleAnimation.animate(
+            host.view, key: "translationPopupScale", to: 1,
+            initialScale: QuickPanelAppearance.transitionScale
+        )
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
+            context.duration = QuickPanelAppearance.appearanceDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             popupWindow.animator().alphaValue = 1.0
         }
     }
@@ -1926,19 +2584,23 @@ final class SelectionLookupWindowController: NSObject, NSWindowDelegate {
         let visibleFrame = screen?.visibleFrame ?? popupWindow.frame
         let margin: CGFloat = 8
         let gap: CGFloat = 8
-        let windowSize = popupWindow.frame.size
+        // Place the visible popup; the window adds a transparent animation margin around it.
+        let panelSize = NSSize(width: TranslationPopupAppearance.width, height: TranslationPopupAppearance.height)
         let proposedOrigin = NSPoint(
-            x: point.x - (windowSize.width / 2),
-            y: point.y - windowSize.height - gap
+            x: point.x - (panelSize.width / 2),
+            y: point.y - panelSize.height - gap
         )
         let minX = visibleFrame.minX + margin
         let minY = visibleFrame.minY + margin
-        let maxX = max(minX, visibleFrame.maxX - windowSize.width - margin)
-        let maxY = max(minY, visibleFrame.maxY - windowSize.height - margin)
+        let maxX = max(minX, visibleFrame.maxX - panelSize.width - margin)
+        let maxY = max(minY, visibleFrame.maxY - panelSize.height - margin)
         let clampedOrigin = NSPoint(
             x: min(max(proposedOrigin.x, minX), maxX),
             y: min(max(proposedOrigin.y, minY), maxY)
         )
-        popupWindow.setFrameOrigin(clampedOrigin)
+        popupWindow.setFrameOrigin(NSPoint(
+            x: clampedOrigin.x - (Self.canvasSize.width - panelSize.width) / 2,
+            y: clampedOrigin.y - (Self.canvasSize.height - panelSize.height) / 2
+        ))
     }
 }

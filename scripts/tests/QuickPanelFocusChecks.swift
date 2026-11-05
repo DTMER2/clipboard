@@ -1,8 +1,15 @@
 // Appended to the production controller; activation is recorded without switching user apps.
 private final class FocusCheckApplication: NSRunningApplication {
     var activations = 0
+    var uncoordinatedActivations = 0
     override var isTerminated: Bool { false }
     override func activate(options: NSApplication.ActivationOptions = []) -> Bool {
+        // Model a focus request that macOS denies without an explicit handoff.
+        uncoordinatedActivations += 1
+        return false
+    }
+    override func activate(from application: NSRunningApplication, options: NSApplication.ActivationOptions = []) -> Bool {
+        precondition(application == .current, "Return focus from the app that owns the panel")
         activations += 1
         return true
     }
@@ -62,6 +69,20 @@ extension QuickPanelWindowController {
         try await Task.sleep(for: .milliseconds(350))
         precondition(source.activations == 1, "An intentional focus transfer during the fade must be preserved")
         precondition(previouslyActiveApplication == nil)
+
+        panel.makeKeyAndOrderFront(nil)
+        previouslyActiveApplication = source
+        isShown = true
+        hide()
+        show()
+        try await Task.sleep(for: .milliseconds(350))
+        precondition(isShown && panel.isVisible, "A stale close must not hide a reopened panel")
+        precondition(source.activations == 1, "A stale close must not return focus after reopening")
+        precondition(previouslyActiveApplication === source, "Reopening must retain the original source")
+        hide()
+        try await Task.sleep(for: .milliseconds(350))
+        precondition(source.activations == 2, "The next completed close must return focus")
+        precondition(source.uncoordinatedActivations == 0, "Use cooperative activation for focus return")
         panel.replacement = nil
         panel.close()
         fallback.close()
@@ -79,6 +100,6 @@ private enum QuickPanelFocusChecks {
             viewModel: QuickPanelViewModel(repository: FocusCheckRepository(), copyService: FocusCheckCopy()),
             settings: settings, onClearHistory: {}, onShowWelcomeGuide: {})
         try await controller.checkFocusReturn()
-        print("PASS: dismissal restores source after automatic key-window replacement; intentional focus transfers are preserved")
+        print("PASS: cooperative focus return; automatic key replacement; intentional focus transfer; close/reopen interruption")
     }
 }

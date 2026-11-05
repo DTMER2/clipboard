@@ -7,17 +7,71 @@ import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum QuickPanelAppearance {
-    static let cornerRadius: CGFloat = 40
-    static let width: CGFloat = 520
-    static let listHeight: CGFloat = 430
-    static let toolbarHeight: CGFloat = 44
-    static let spacing: CGFloat = 12
-    static let contentPadding: CGFloat = 20
-    static let height = listHeight + toolbarHeight + spacing
-    static let transitionScale: CGFloat = 1.2
-    static let dismissalScale: CGFloat = 1.2
-    static let animationCanvasScale: CGFloat = 1.4
+@MainActor
+private final class PreviewHoverRequest {
+    private var itemID: UUID?
+    private var task: Task<Void, Never>?
+
+    func schedule(itemID: UUID, action: @escaping @MainActor () -> Void) {
+        guard self.itemID != itemID else { return }
+        cancel()
+        self.itemID = itemID
+        task = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            guard let self, !Task.isCancelled, self.itemID == itemID else { return }
+            self.itemID = nil
+            self.task = nil
+            action()
+        }
+    }
+
+    @discardableResult
+    func cancel(itemID: UUID? = nil) -> Bool {
+        if let itemID, self.itemID != itemID { return false }
+        let hadPendingRequest = task != nil
+        task?.cancel()
+        task = nil
+        self.itemID = nil
+        return hadPendingRequest
+    }
+}
+
+private struct PreviewImageCache {
+    private var images: [UUID: NSImage] = [:]
+    private var recentIDs: [UUID] = []
+
+    subscript(id: UUID) -> NSImage? { images[id] }
+
+    mutating func touch(_ id: UUID) -> Bool {
+        guard images[id] != nil else { return false }
+        recentIDs.removeAll { $0 == id }
+        recentIDs.append(id)
+        return true
+    }
+
+    mutating func insert(_ image: NSImage, for id: UUID) {
+        images[id] = image
+        _ = touch(id)
+        while recentIDs.count > 8 {
+            images[recentIDs.removeFirst()] = nil
+        }
+    }
+
+    mutating func removeAll() {
+        images.removeAll()
+        recentIDs.removeAll()
+    }
+}
+
+// Keep synchronous ImageIO/PDF work off the main actor and limit decoding to one
+// image at a time. Cancelled requests waiting for this actor never open a file.
+private actor PreviewImageWorker {
+    static let shared = PreviewImageWorker()
+
+    func run(_ operation: @Sendable () -> CGImage?) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool(invoking: operation)
+    }
 }
 
 struct QuickPanelView: View {
@@ -31,10 +85,13 @@ struct QuickPanelView: View {
     @State private var keyboardPreviewMouseLocation: NSPoint?
     @State private var isPointerInsidePreviewPopover = false
     @State private var previewDismissTask: Task<Void, Never>?
-    @State private var imagePreviewCache: [UUID: NSImage] = [:]
+    @State private var previewHoverRequest = PreviewHoverRequest()
+    @State private var imagePreviewCache = PreviewImageCache()
     @State private var previewLoadingItemIDs: Set<UUID> = []
     @State private var previewUnavailableItemIDs: Set<UUID> = []
     @State private var previewTasks: [UUID: Task<Void, Never>] = [:]
+    @State private var quickLookRequests: [UUID: QLThumbnailGenerator.Request] = [:]
+    @State private var previewRequestGeneration = UUID()
     @FocusState private var isSearchFieldFocused: Bool
 
     var body: some View {
@@ -83,6 +140,7 @@ struct QuickPanelView: View {
             hoveredImageItemID = nil
             keyboardPreviewMouseLocation = nil
             cancelPreviewDismiss()
+            cancelPreviewTasks()
             viewModel.dismissAfterCopyBegan()
         }
         .onAppear {
@@ -130,6 +188,7 @@ struct QuickPanelView: View {
             self.hoveredImageItemID = nil
             isPointerInsidePreviewPopover = false
             cancelPreviewDismiss()
+            cancelPreviewTasks()
         }
         .onMoveCommand { direction in
             guard !viewModel.isShowingSettings else { return }
@@ -288,7 +347,7 @@ struct QuickPanelView: View {
                         .foregroundStyle(.green)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Image(systemName: iconName(for: item.kind))
+                    Image(systemName: item.isFolder ? "folder" : iconName(for: item.kind))
                         .frame(width: 16)
                         .foregroundStyle(isSelected ? .primary : .secondary)
                     Text(item.previewText)
@@ -328,7 +387,7 @@ struct QuickPanelView: View {
         }
         .background(
             ImagePreviewPopoverPresenter(
-                isPresented: hoveredImageItemID == item.id && isPreviewable(item),
+                isPresented: hoveredImageItemID == item.id,
                 content: previewPopoverContent(for: item),
                 onHoverChanged: { handlePopoverHover(isHovering: $0) },
                 makeItemProvider: { makeDragProvider(for: item) }
@@ -354,29 +413,41 @@ struct QuickPanelView: View {
         // a keyboard preview with the row that happens to pass underneath it.
         if keyboardPreviewMouseLocation == NSEvent.mouseLocation { return }
         if isHovering { keyboardPreviewMouseLocation = nil }
-        guard isPreviewable(item) else {
-            if isHovering {
+        guard isHovering else {
+            let cancelledPendingHover = previewHoverRequest.cancel(itemID: item.id)
+            if hoveredImageItemID == item.id || (cancelledPendingHover && hoveredImageItemID != nil) {
                 schedulePreviewDismiss()
             }
             return
         }
-
-        if isHovering {
-            cancelPreviewDismiss()
+        guard item.kind != .text, item.binaryRef != nil else {
+            previewHoverRequest.cancel()
+            schedulePreviewDismiss()
+            return
+        }
+        cancelPreviewDismiss()
+        // Do not resolve files or decode images for rows passing under the pointer.
+        previewHoverRequest.schedule(itemID: item.id) {
+            guard viewModel.copiedItemID == nil, !viewModel.isShowingSettings else { return }
+            guard isPreviewable(item) else {
+                schedulePreviewDismiss()
+                return
+            }
+            isPointerInsidePreviewPopover = false
             hoveredImageItemID = item.id
             loadPreviewImageIfNeeded(for: item)
-        } else if hoveredImageItemID == item.id {
-            schedulePreviewDismiss()
         }
     }
 
     private func showSelectedPreview() {
+        previewHoverRequest.cancel()
         cancelPreviewDismiss()
         keyboardPreviewMouseLocation = NSEvent.mouseLocation
         isPointerInsidePreviewPopover = false
         guard let item = viewModel.filteredItems.first(where: { $0.id == viewModel.selectedItemID }),
               isPreviewable(item) else {
             hoveredImageItemID = nil
+            cancelPreviewTasks()
             return
         }
         hoveredImageItemID = item.id
@@ -393,6 +464,7 @@ struct QuickPanelView: View {
     private func handlePopoverHover(isHovering: Bool) {
         isPointerInsidePreviewPopover = isHovering
         if isHovering {
+            previewHoverRequest.cancel()
             cancelPreviewDismiss()
         } else {
             schedulePreviewDismiss()
@@ -408,6 +480,7 @@ struct QuickPanelView: View {
             guard !Task.isCancelled, !isPointerInsidePreviewPopover,
                   keyboardPreviewMouseLocation == nil else { return }
             hoveredImageItemID = nil
+            cancelPreviewTasks()
         }
     }
 
@@ -461,10 +534,9 @@ struct QuickPanelView: View {
     }
 
     private func loadPreviewImageIfNeeded(for item: ClipboardItem) {
-        guard imagePreviewCache[item.id] == nil,
-              !previewLoadingItemIDs.contains(item.id) else {
-            return
-        }
+        guard !previewLoadingItemIDs.contains(item.id) else { return }
+        cancelPreviewTasks()
+        if imagePreviewCache.touch(item.id) { return }
         previewUnavailableItemIDs.remove(item.id)
 
         guard let binaryRef = item.binaryRef else {
@@ -475,14 +547,14 @@ struct QuickPanelView: View {
         let itemID = item.id
         let kind = item.kind
         let uti = item.uti
+        let generation = previewRequestGeneration
         previewLoadingItemIDs.insert(itemID)
         previewTasks[itemID] = Task {
-            let imageData = await Self.makeDirectPreviewImageData(kind: kind, binaryRef: binaryRef, uti: uti)
-            guard !Task.isCancelled else { return }
+            let cgImage = await Self.makeDirectPreviewImage(kind: kind, binaryRef: binaryRef, uti: uti)
+            guard !Task.isCancelled, generation == previewRequestGeneration else { return }
 
-            if let imageData,
-               let image = NSImage(data: imageData) {
-                imagePreviewCache[itemID] = image
+            if let cgImage {
+                imagePreviewCache.insert(NSImage(cgImage: cgImage, size: .zero), for: itemID)
                 previewLoadingItemIDs.remove(itemID)
                 previewUnavailableItemIDs.remove(itemID)
                 previewTasks[itemID] = nil
@@ -511,24 +583,26 @@ struct QuickPanelView: View {
                 scale: NSScreen.main?.backingScaleFactor ?? 2,
                 representationTypes: .thumbnail
             )
+            let generation = previewRequestGeneration
+            quickLookRequests[itemID] = request
 
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { thumbnail, _ in
                 if accessGranted {
                     fileURL.stopAccessingSecurityScopedResource()
                 }
 
-                guard let image = thumbnail?.nsImage else {
-                    Task { @MainActor in
+                let image = thumbnail?.nsImage
+                Task { @MainActor in
+                    guard generation == previewRequestGeneration else { return }
+                    quickLookRequests[itemID] = nil
+                    if let image {
+                        imagePreviewCache.insert(image, for: itemID)
+                        previewLoadingItemIDs.remove(itemID)
+                        previewUnavailableItemIDs.remove(itemID)
+                    } else {
                         previewLoadingItemIDs.remove(itemID)
                         previewUnavailableItemIDs.insert(itemID)
                     }
-                    return
-                }
-
-                Task { @MainActor in
-                    imagePreviewCache[itemID] = image
-                    previewLoadingItemIDs.remove(itemID)
-                    previewUnavailableItemIDs.remove(itemID)
                 }
             }
         } catch {
@@ -538,8 +612,12 @@ struct QuickPanelView: View {
     }
 
     private func cancelPreviewTasks() {
+        previewHoverRequest.cancel()
+        previewRequestGeneration = UUID()
         previewTasks.values.forEach { $0.cancel() }
         previewTasks.removeAll()
+        quickLookRequests.values.forEach { QLThumbnailGenerator.shared.cancel($0) }
+        quickLookRequests.removeAll()
         previewLoadingItemIDs.removeAll()
     }
 
@@ -552,33 +630,38 @@ struct QuickPanelView: View {
         previewUnavailableItemIDs.removeAll()
     }
 
-    nonisolated private static func makeDirectPreviewImageData(kind: ClipboardItemKind, binaryRef: BinaryRef, uti: String?) async -> Data? {
-        await Task.detached(priority: .utility) {
-            guard !Task.isCancelled else { return nil }
-
-            do {
-                let fileURL = try FileBackedBinaryStore().resolveURL(from: binaryRef)
-                let accessGranted = fileURL.startAccessingSecurityScopedResource()
-                defer {
-                    if accessGranted {
-                        fileURL.stopAccessingSecurityScopedResource()
+    nonisolated private static func makeDirectPreviewImage(kind: ClipboardItemKind, binaryRef: BinaryRef, uti: String?) async -> CGImage? {
+        let task = Task.detached(priority: .utility) {
+            await PreviewImageWorker.shared.run {
+                do {
+                    let fileURL = try FileBackedBinaryStore().resolveURL(from: binaryRef)
+                    let accessGranted = fileURL.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessGranted {
+                            fileURL.stopAccessingSecurityScopedResource()
+                        }
                     }
-                }
 
-                let type = previewType(for: fileURL, uti: uti)
-                if kind == .image || type?.conforms(to: .image) == true {
-                    return imageThumbnailData(for: fileURL)
-                }
+                    let type = previewType(for: fileURL, uti: uti)
+                    if kind == .image || type?.conforms(to: .image) == true {
+                        return imageThumbnail(for: fileURL)
+                    }
 
-                if type?.conforms(to: .pdf) == true {
-                    return pdfFirstPageThumbnailData(for: fileURL)
-                }
+                    if type?.conforms(to: .pdf) == true {
+                        return pdfFirstPageThumbnail(for: fileURL)
+                    }
 
-                return nil
-            } catch {
-                return nil
+                    return nil
+                } catch {
+                    return nil
+                }
             }
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     nonisolated private static func previewType(for fileURL: URL, uti: String?) -> UTType? {
@@ -589,7 +672,7 @@ struct QuickPanelView: View {
         return UTType(filenameExtension: fileURL.pathExtension)
     }
 
-    nonisolated private static func imageThumbnailData(for fileURL: URL) -> Data? {
+    nonisolated private static func imageThumbnail(for fileURL: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, [
             kCGImageSourceShouldCache: false
         ] as CFDictionary) else {
@@ -603,13 +686,10 @@ struct QuickPanelView: View {
             kCGImageSourceThumbnailMaxPixelSize: 720
         ] as CFDictionary
 
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else {
-            return nil
-        }
-        return pngData(for: image)
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
 
-    nonisolated private static func pdfFirstPageThumbnailData(for fileURL: URL) -> Data? {
+    nonisolated private static func pdfFirstPageThumbnail(for fileURL: URL) -> CGImage? {
         guard let document = CGPDFDocument(fileURL as CFURL),
               let page = document.page(at: 1) else {
             return nil
@@ -644,28 +724,7 @@ struct QuickPanelView: View {
         context.translateBy(x: -pageRect.minX, y: -pageRect.minY)
         context.drawPDFPage(page)
 
-        guard let image = context.makeImage() else {
-            return nil
-        }
-        return pngData(for: image)
-    }
-
-    nonisolated private static func pngData(for image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data,
-            UTType.png.identifier as CFString,
-            1,
-            nil
-        ) else {
-            return nil
-        }
-
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            return nil
-        }
-        return data as Data
+        return context.makeImage()
     }
 
     private func rowBackgroundFill(isCopied: Bool, isSelected: Bool) -> Color {
@@ -743,41 +802,6 @@ struct QuickPanelView: View {
             isSearchFieldFocused = true
         }
     }
-}
-
-struct QuickPanelSurface<SurfaceShape: Shape>: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let shape: SurfaceShape
-    var solidBackground: Color?
-
-    func body(content: Content) -> some View {
-        Group {
-            if let solidBackground {
-                content.background(solidBackground)
-            } else if #available(macOS 26.0, *) {
-                content.glassEffect(
-                    .regular.tint(colorScheme == .dark ? .black.opacity(0.30) : .white.opacity(0.15)),
-                    in: shape
-                )
-            } else {
-                content.background(QuickPanelMaterial())
-            }
-        }
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
-    }
-}
-
-private struct QuickPanelMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 @MainActor
@@ -899,13 +923,19 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
         func close() {
             pendingShowTask?.cancel()
             pendingShowTask = nil
-            guard let popover, popover.isShown, !isClosing else { return }
+            guard let popover else { return }
+            guard popover.isShown else {
+                popover.contentViewController = nil
+                return
+            }
+            guard !isClosing else { return }
             isClosing = true
             transitionID = UUID()
             let closingID = transitionID
             fade(to: 0) { [weak self] in
                 guard let self, self.transitionID == closingID, self.isClosing else { return }
                 popover.close()
+                popover.contentViewController = nil
                 self.isClosing = false
             }
         }
@@ -916,6 +946,7 @@ private struct ImagePreviewPopoverPresenter: NSViewRepresentable {
             transitionID = UUID()
             isClosing = false
             popover?.close()
+            popover?.contentViewController = nil
         }
 
         private func fade(to alpha: CGFloat, completion: (@MainActor () -> Void)? = nil) {

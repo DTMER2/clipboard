@@ -29,6 +29,7 @@ struct WidgetCopyIntent: AppIntent {
             try await client.copyItem(id: uuid)
         } catch {
             // Main app handles the pending copy request via bridge fallback.
+            return .result(dialog: "Copy requested.")
         }
         return .result(dialog: "Copied!")
     }

@@ -55,6 +55,9 @@ final class AppEnvironment: ObservableObject {
     private let lookupShortcutManager: GlobalShortcutManager
     private let googleSearchShortcutManager: GlobalShortcutManager
     private let selectedTextReader: SelectedTextReader
+#if APP_STORE
+    private let selectionServicesProvider = SelectionServicesProvider()
+#endif
     private lazy var notchAirDropController = NotchAirDropController()
     private var quickPanelController: QuickPanelWindowController?
     private var welcomeGuideWindowController: WelcomeGuideWindowController?
@@ -133,6 +136,20 @@ final class AppEnvironment: ObservableObject {
             }
             .store(in: &cancellables)
 
+#if arch(arm64) && canImport(MLXLLM)
+        Publishers.MergeMany([
+            settings.$localLLMModelPath.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$localLLMModelBookmarkData.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$localLLMBaseURL.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$localLLMAutoStartEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$localLLMIdleTimeoutSeconds.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$activeCloudProvider.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            settings.$cloudTranslationAPIKeys.dropFirst().map { _ in () }.eraseToAnyPublisher()
+        ])
+        .sink { NativeMLXTranslationRuntime.shared.releaseWhenIdle() }
+        .store(in: &cancellables)
+#endif
+
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 self?.drainPendingWidgetCopyRequest()
@@ -144,7 +161,7 @@ final class AppEnvironment: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            guard let id = WidgetCopyBridge.extractItemID(from: note.userInfo) else {
+            guard let rawID = note.object as? String, let id = UUID(uuidString: rawID) else {
                 return
             }
             Task { @MainActor [weak self] in
@@ -159,6 +176,15 @@ final class AppEnvironment: ObservableObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+#if APP_STORE
+        selectionServicesProvider.onTranslate = { [weak self] context in
+            self?.presentSelectionLookup(context: context)
+        }
+        selectionServicesProvider.onSearch = { [weak self] context in
+            self?.openGoogleSearchForSelection(context: context)
+        }
+        NSApp.servicesProvider = selectionServicesProvider
+#endif
         captureService.startMonitoring()
         // The view model populates lazily when the panel becomes visible (see
         // QuickPanelViewModel.prepareForPresentation),
@@ -230,9 +256,9 @@ final class AppEnvironment: ObservableObject {
         quickPanelController?.hide()
     }
 
-    func presentSelectionLookup() {
+    func presentSelectionLookup(context suppliedContext: SelectedTextContext? = nil) {
         do {
-            let context = try selectedTextReader.readCurrentSelection(promptForAccessibility: false)
+            let context = try suppliedContext ?? selectedTextReader.readCurrentSelection(promptForAccessibility: false)
             if selectionLookupController == nil {
                 selectionLookupController = SelectionLookupWindowController(
                     settings: settings,
@@ -248,9 +274,9 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    func openGoogleSearchForSelection() {
+    func openGoogleSearchForSelection(context suppliedContext: SelectedTextContext? = nil) {
         do {
-            let context = try selectedTextReader.readCurrentSelection(promptForAccessibility: true)
+            let context = try suppliedContext ?? selectedTextReader.readCurrentSelection(promptForAccessibility: true)
             guard let searchURL = GoogleSearchOpener.makeSearchURL(query: context.text) else {
                 throw GoogleSearchOpeningError.invalidSearchURL
             }

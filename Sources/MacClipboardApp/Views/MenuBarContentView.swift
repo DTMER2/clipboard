@@ -21,7 +21,7 @@ struct MenuBarContentView: View {
 
             List(viewModel.filteredItems, id: \.id) { item in
                 HStack(spacing: 8) {
-                    Image(systemName: iconName(for: item.kind))
+                    Image(systemName: item.isFolder ? "folder" : iconName(for: item.kind))
                         .frame(width: 18)
 
                     VStack(alignment: .leading, spacing: 2) {

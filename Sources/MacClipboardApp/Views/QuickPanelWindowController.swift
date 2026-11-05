@@ -33,7 +33,7 @@ private final class QuickPanelCanvasView: NSView {
 
 @MainActor
 final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
-    private static let disappearanceDuration: TimeInterval = 0.14
+    private static let disappearanceDuration = QuickPanelAppearance.disappearanceDuration
     private var previouslyActiveApplication: NSRunningApplication?
     private var shieldWindows: [QuickPanelShieldWindow] = []
     private let viewModel: QuickPanelViewModel
@@ -136,7 +136,7 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
         onVisibilityChanged?(true)
         animateScale(to: 1, initialScale: wasVisible ? nil : QuickPanelAppearance.transitionScale)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
+            context.duration = QuickPanelAppearance.appearanceDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             window.animator().alphaValue = 1.0
         }
@@ -152,44 +152,10 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func animateScale(to scale: CGFloat, initialScale: CGFloat? = nil, duration: TimeInterval? = nil) {
-        guard let layer = animatedContentView.layer else { return }
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let target = transform(for: reduceMotion ? 1 : scale, layer: layer)
-        let current = initialScale.map { transform(for: reduceMotion ? 1 : $0, layer: layer) }
-            ?? layer.presentation()?.transform ?? layer.transform
-        layer.removeAnimation(forKey: "quickPanelScale")
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = target
-        CATransaction.commit()
-        guard !reduceMotion else { return }
-
-        let animation: CABasicAnimation
-        if let duration {
-            // Dismiss without compressing a spring's overshoot into a few frames.
-            animation = CABasicAnimation(keyPath: "transform")
-            animation.duration = duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        } else {
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.mass = 1
-            spring.stiffness = 400
-            spring.damping = 28
-            spring.duration = spring.settlingDuration
-            animation = spring
-        }
-        animation.fromValue = NSValue(caTransform3D: current)
-        animation.toValue = NSValue(caTransform3D: target)
-        layer.add(animation, forKey: "quickPanelScale")
-    }
-
-    private func transform(for scale: CGFloat, layer: CALayer) -> CATransform3D {
-        // Scale around the visual center without changing AppKit's layer anchor.
-        let pivotX = layer.bounds.width * (0.5 - layer.anchorPoint.x)
-        let pivotY = layer.bounds.height * (0.5 - layer.anchorPoint.y)
-        var value = CATransform3DMakeTranslation(pivotX, pivotY, 0)
-        value = CATransform3DScale(value, scale, scale, 1)
-        return CATransform3DTranslate(value, -pivotX, -pivotY, 0)
+        PanelScaleAnimation.animate(
+            animatedContentView, key: "quickPanelScale", to: scale,
+            initialScale: initialScale, duration: duration
+        )
     }
 
     func hide(restoringPreviousApplication: Bool = true) {
@@ -214,7 +180,10 @@ final class QuickPanelWindowController: NSWindowController, NSWindowDelegate {
                 let applicationToRestore = self.takeApplicationToRestore()
                 window.orderOut(nil)
                 self.onVisibilityChanged?(false)
-                applicationToRestore?.activate(options: [])
+                if let applicationToRestore {
+                    NSApp.yieldActivation(to: applicationToRestore)
+                    applicationToRestore.activate(from: .current, options: [])
+                }
                 self.viewModel.setInactive()
             }
         }

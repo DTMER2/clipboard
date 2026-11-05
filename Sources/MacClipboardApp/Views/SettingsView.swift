@@ -253,6 +253,17 @@ struct SettingsView: View {
                 }
                 Divider().opacity(0.5)
                 HStack {
+                    Label("Open-source licenses", systemImage: "doc.text")
+                    Spacer()
+                    Button("Open") {
+                        if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Divider().opacity(0.5)
+                HStack {
                     detail("Quit to stop clipboard capture.")
                     Spacer()
                     Button("Quit MacClipboard", systemImage: "power") { NSApp.terminate(nil) }
@@ -300,7 +311,11 @@ struct SettingsView: View {
                 globalShortcutRow("Translation", configuration: $settings.lookupHotkeyConfiguration,
                                   defaultValue: AppSettings.defaultLookupHotkeyConfiguration,
                                   target: .lookupHotkey)
+#if APP_STORE
+                detail("Search and translation shortcuts use copied text. To use selected text, choose MacClipboard from the Services menu. Escape cancels shortcut recording.")
+#else
                 detail("Record a key combination. Escape cancels. Search and translation require Accessibility access.")
+#endif
             }
             group("Inside the panel") {
                 keyBindingRow(title: "Move Up", value: quickPanelShortcutDescription(settings.quickPanelKeyBindings.moveUp), target: .panelMoveUp)
@@ -385,6 +400,15 @@ struct SettingsView: View {
 
     private var privacySettings: some View {
         VStack(alignment: .leading, spacing: 16) {
+            group("Privacy policy") {
+                detail("Search sends text to Google. Cloud translation sends text to the provider you choose. In-app local models process text on this Mac.")
+                HStack {
+                    Text("CoreMedica")
+                    Spacer()
+                    Link("Open", destination: URL(string: "https://macclipboard.coremedica.jp/privacy/")!)
+                        .buttonStyle(.bordered)
+                }
+            }
             group("Excluded apps") {
                 HStack {
                     detail("Skip clipboard capture from these apps.")
@@ -671,11 +695,18 @@ struct SettingsView: View {
             Text("Local LLM setup")
                 .font(.headline)
 
+#if APP_STORE
+            Text("When no cloud provider is active, translation uses a running server or the selected MLX model on this Mac. In-app models require Apple silicon.")
+            Text("In-app MLX model")
+                .fontWeight(.semibold)
+            Text("Select a downloaded model folder supported by MLX Swift using Choose. Enable on-demand loading to run it in the app. Python is not required. The model is released after the idle timeout.")
+#else
             Text("The local translator runs an OpenAI-compatible server on your Mac (Apple Silicon recommended). It is used whenever no cloud provider above is active.")
 
             Text("Option A — Bundled MLX runtime")
                 .fontWeight(.semibold)
             Text("1. Download an MLX-format model folder (e.g. an MLX 4-bit translation model from Hugging Face).\n2. Click \"Choose...\" and select that model folder.\n3. The app starts its managed server on 127.0.0.1:11435 automatically when you translate.")
+#endif
 
             Text("Option B — Your own local server")
                 .fontWeight(.semibold)

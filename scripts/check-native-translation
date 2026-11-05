@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Exercise the real native runtime using existing Xcode package products.
+
+Build the AppStore configuration first. This check creates its own tiny model;
+it neither downloads models nor writes user settings or the clipboard.
+"""
+import argparse
+import platform
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+
+
+def main():
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "products", nargs="?", type=Path,
+        default=root / "work/app-store-deriveddata/Build/Products/AppStore",
+        help="Xcode Build/Products/AppStore directory containing package objects and modules",
+    )
+    parser.add_argument("--source-packages", type=Path, default=root / "work/SourcePackages")
+    arguments = parser.parse_args()
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        parser.error("The native MLX checks require an Apple Silicon Mac.")
+    products = arguments.products.resolve()
+    derived = products.parents[2]
+    checkouts = arguments.source_packages.resolve() / "checkouts"
+    modulemaps = [
+        checkouts / "swift-numerics/Sources/_NumericsShims/include/module.modulemap",
+        derived / "Build/Intermediates.noindex/GeneratedModuleMaps/cLogSupport.modulemap",
+        checkouts / "mlx-swift/Source/Cmlx/include/module.modulemap",
+        derived / "Build/Intermediates.noindex/GeneratedModuleMaps/yyjson.modulemap",
+    ]
+    required = modulemaps + [products / name for name in [
+        "Cmlx.o", "MLX.o", "MLXLLM.o", "MLXLMCommon.o", "Tokenizers.o", "Hub.o",
+        "libClipboardCore.a", "mlx-swift_Cmlx.bundle",
+    ]]
+    missing = [str(path) for path in required if not path.exists()]
+    if missing:
+        parser.error("Build the AppStore configuration first; missing products:\n" + "\n".join(missing))
+
+    artifacts = root / "work/native-mlx-checks"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    run_directory = artifacts / str(uuid.uuid4())
+    run_directory.mkdir()
+    for resource in products.glob("*.bundle"):
+        (run_directory / resource.name).symlink_to(resource, target_is_directory=True)
+    executable = run_directory / "NativeChecks"
+    command = [
+        "xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-D", "APP_STORE",
+        "-target", "arm64-apple-macos14.0", "-I", str(products), "-L", str(products),
+        "-module-cache-path", str(artifacts / "module-cache"), "-o", str(executable),
+    ]
+    for modulemap in modulemaps:
+        command += ["-Xcc", "-fmodule-map-file=" + str(modulemap)]
+    for path in [
+        "swift-numerics/Sources/_NumericsShims/include", "mlx-swift/Source/cLogSupport/include",
+        "mlx-swift/Source/Cmlx/include", "yyjson/src",
+    ]:
+        command += ["-Xcc", "-I" + str(checkouts / path)]
+    command += [str(root / path) for path in [
+        "Sources/MacClipboardApp/Lookup/NativeMLXTranslationRuntime.swift",
+        "Sources/MacClipboardApp/Lookup/Plamo3Model.swift",
+        "Sources/MacClipboardApp/Lookup/Plamo3Tokenizer.swift",
+        "Sources/MacClipboardApp/Lookup/SelectionLookupWindowController.swift",
+        "Sources/MacClipboardApp/Lookup/SelectionServicesProvider.swift",
+        "Sources/MacClipboardApp/Views/PanelChrome.swift",
+        "scripts/tests/NativeTranslationChecks.swift",
+    ]]
+    command += [str(path) for path in sorted(products.glob("*.o"))]
+    command += ["-lClipboardCore", "-lc++", "-framework", "Metal", "-framework", "Accelerate", "-framework", "Cocoa"]
+    build = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (run_directory / "build.log").write_text(build.stdout)
+    if build.returncode:
+        print(build.stdout, end="", file=sys.stderr)
+        return build.returncode
+
+    run = subprocess.run(
+        [str(executable), str(run_directory / "fixture")], cwd=root,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    (run_directory / "run.log").write_text(run.stdout)
+    print(run.stdout, end="")
+    print("Artifacts:", run_directory)
+    return run.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

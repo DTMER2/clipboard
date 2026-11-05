@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+products="${1:-work/app-store-deriveddata/Build/Products/AppStore}"
+mkdir -p work/selection-services-checks
+xcrun swiftc -swift-version 6 -D APP_STORE -parse-as-library \
+  -I "$products" -L "$products" -lClipboardCore \
+  Sources/MacClipboardApp/Lookup/SelectionServicesProvider.swift \
+  scripts/tests/SelectionServicesChecks.swift \
+  -o work/selection-services-checks/checks
+work/selection-services-checks/checks

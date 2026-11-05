@@ -82,6 +82,11 @@ public final class ClipboardItem {
         set { kindRaw = newValue.rawValue }
     }
 
+    public var isFolder: Bool {
+        guard kind == .file, let uti, let type = UTType(uti) else { return false }
+        return type.conforms(to: .directory)
+    }
+
     public var binaryRef: BinaryRef? {
         get {
             guard

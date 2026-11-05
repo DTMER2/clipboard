@@ -1,0 +1,54 @@
+{
+  "name": "MacClipboard",
+  "bundle_id": "jp.coremedica.macclipboard",
+  "category": "public.app-category.productivity",
+  "version": "1.2",
+  "build": "3",
+  "support_url": "https://macclipboard.coremedica.jp/support/",
+  "privacy_policy_url": "https://macclipboard.coremedica.jp/privacy/",
+  "price": {
+    "base_country": "JPN",
+    "currency": "JPY",
+    "amount": 500,
+    "automatic_usd": 2.99,
+    "verified_at": "2026-10-07"
+  },
+  "availability": "all_available_countries_and_regions",
+  "app_store_connect_configured": false,
+  "copyright_owner": "CoreMedica",
+  "feature_scope": "Clipboard history, file shelf, AirDrop, Google search, and local/cloud translation with model and endpoint settings retained",
+  "sandbox_runtime_verified": false,
+  "privacy_answers_reviewed": false,
+  "screenshots_verified": true,
+  "localizations": {
+    "ja": {
+      "subtitle": "クリップボード履歴とファイル一時保管",
+      "keywords": "クリップボード,コピー,履歴,ファイル,一時保管,AirDrop,翻訳,検索",
+      "description_draft": "コピーしたテキスト・画像・ファイルを履歴から選んで再利用できます。履歴の検索、ピン留め、削除に対応しています。\n\n画面上端の一時保管にはファイルをドラッグして置けます。保管中は元の場所にあるファイルを参照します。一時保管から除外しても、元のファイルは削除されません。AirDropによる共有にも対応しています。\n\nコピーしたテキストや、対応アプリの「サービス」メニューから渡した選択文をGoogleで検索し、日本語・英語へ翻訳できます。Google検索にはGoogle Chromeのインストールが必要です。\n\n翻訳にはローカルモデル、対応サーバー、OpenAI・Google・Anthropicのクラウドサービスを設定できます。モデル名や接続先を選べます。アプリ内のローカルモデル実行にはAppleシリコンと対応するMLXモデルが必要です。モデルは同梱していません。Intel Macでは対応サーバーまたはクラウドサービスを利用できます。クラウド翻訳には各サービスのAPIキーが必要で、利用料金は別途かかる場合があります。外部サービスへ送信するテキストは、そのサービスの規約とプライバシーポリシーに従って扱われます。\n\nmacOS 14以降に対応。日本語と英語の表示を切り替えられます。",
+      "name": "MacClipboard",
+      "support_url": "https://macclipboard.coremedica.jp/support/",
+      "privacy_policy_url": "https://macclipboard.coremedica.jp/privacy/"
+    },
+    "en": {
+      "subtitle": "Clipboard history & file shelf",
+      "keywords": "clipboard,copy,history,files,shelf,AirDrop,translation,search",
+      "description_draft": "Reuse copied text, images, and files from clipboard history. Search, pin, and delete history items.\n\nDrag files to the shelf at the top of the screen. Stored items refer to their original locations. Removing an item from the shelf does not delete the original file. Share files with AirDrop.\n\nSearch Google or translate copied text and selected text sent through a supported app's Services menu between Japanese and English. Google search requires Google Chrome to be installed.\n\nConfigure a local model, a compatible server, or cloud translation from OpenAI, Google, or Anthropic. Choose model names and endpoints. In-app local models require Apple silicon and a supported MLX model. Model weights are not included. Intel Macs can use a compatible server or cloud service. Cloud translation requires your own API key; external service fees may apply. Text sent to an external service is handled according to that service's terms and privacy policy.\n\nRequires macOS 14 or later. Switch between English and Japanese.",
+      "name": "MacClipboard - copy & paste",
+      "support_url": "https://macclipboard.coremedica.jp/en/support/",
+      "privacy_policy_url": "https://macclipboard.coremedica.jp/en/privacy/"
+    }
+  },
+  "support_email": "support@coremedica.jp",
+  "sku": "jp.coremedica.macclipboard",
+  "primary_locale": "en-US",
+  "app_store_connect_registration": "restored",
+  "app_store_connect_app_id": "6762105488",
+  "app_store_connect_version_id": "d9377418-59c2-4837-adef-ffe03a6d47e3",
+  "app_store_connect_build_id": "5287f56d-50fd-4d74-98a7-ff82e53255de",
+  "app_store_connect_state": "PREPARE_FOR_SUBMISSION",
+  "build_processing_state": "VALID",
+  "availability_region_count": 175,
+  "age_rating": "4+",
+  "uses_non_exempt_encryption": false,
+  "screenshot_count": 4
+}
