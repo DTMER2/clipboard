@@ -4336,6 +4336,7 @@
       }
     },
     "Translation" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {

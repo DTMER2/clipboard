@@ -328,6 +328,10 @@ private struct LocalLLMConfiguration {
         autoStartEnabled = settings.localLLMAutoStartEnabled
         idleTimeoutSeconds = settings.localLLMIdleTimeoutSeconds
     }
+
+    var hasModelFolder: Bool {
+        !modelPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || modelBookmarkData != nil
+    }
 }
 
 struct LocalLLMEndpoint {
@@ -388,7 +392,10 @@ private final class LocalLLMRuntimeManager {
     private let startupTimeoutSeconds = 180
     private let runtimeDirectoryName = "LocalLLMRuntime"
     private let runtimeName = "com.yamadatarou.local-llm-server"
+    /// Short timeouts for probing servers.
     private let session: URLSession
+    /// Translation can wait for a server to load its model and stream a long answer.
+    private let translationSession: URLSession
 
     private var cachedEndpoint: LocalLLMEndpoint?
     private var startupTask: Task<LocalLLMEndpoint, Error>?
@@ -400,6 +407,11 @@ private final class LocalLLMRuntimeManager {
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 12
         self.session = URLSession(configuration: configuration)
+
+        let translationConfiguration = URLSessionConfiguration.ephemeral
+        translationConfiguration.timeoutIntervalForRequest = 180
+        translationConfiguration.timeoutIntervalForResource = 900
+        self.translationSession = URLSession(configuration: translationConfiguration)
     }
 
     func translate(
@@ -411,7 +423,7 @@ private final class LocalLLMRuntimeManager {
 
 #if APP_STORE
         if let endpoint = try await findExternalEndpoint(configuration: configuration) {
-            let translatedText = try await LocalLLMClient(session: session, endpoint: endpoint).translate(
+            let translatedText = try await LocalLLMClient(session: translationSession, endpoint: endpoint).translate(
                 text: text, onPartialTranslation: onPartialTranslation
             )
             return LocalTranslationResult(text: translatedText, modelLabel: endpoint.model)
@@ -451,7 +463,7 @@ private final class LocalLLMRuntimeManager {
         touchSharedActivity()
         defer { touchSharedActivity() }
 
-        let translatedText = try await LocalLLMClient(session: session, endpoint: endpoint).translate(
+        let translatedText = try await LocalLLMClient(session: translationSession, endpoint: endpoint).translate(
             text: text,
             onPartialTranslation: onPartialTranslation
         )
@@ -800,12 +812,16 @@ private final class LocalLLMRuntimeManager {
             urls.append(configured)
         }
 
-        urls.append(contentsOf: [
-            managedBaseURL(),
-            URL(string: "http://127.0.0.1:1234/v1")!,
-            URL(string: "http://127.0.0.1:8080/v1")!,
-            URL(string: "http://127.0.0.1:11434/v1")!
-        ])
+        urls.append(managedBaseURL())
+        // A selected model folder is the user's choice. Do not route to whichever
+        // server happens to run (e.g. Ollama would load an unrelated large model).
+        if urls.count == 1, !configuration.hasModelFolder {
+            urls.append(contentsOf: [
+                URL(string: "http://127.0.0.1:1234/v1")!,
+                URL(string: "http://127.0.0.1:8080/v1")!,
+                URL(string: "http://127.0.0.1:11434/v1")!
+            ])
+        }
 
         var seen = Set<String>()
         return urls.filter { url in
@@ -2150,8 +2166,8 @@ private struct TranslationSegmentStartAttribute: TextAttribute {
 
 /// Draws translated text with per-segment fade-in and the completion shimmer.
 /// The shimmer treats the visible text block as one rectangle: a soft band crosses it
-/// from the top-leading corner to the bottom-trailing corner, lighting the area and
-/// letting glyphs under the band grow slightly and take the accent color.
+/// from the top-leading corner to the bottom-trailing corner, and glyphs under the
+/// band grow and take the accent color.
 @available(macOS 15.0, *)
 private struct TranslationTextRenderer: TextRenderer {
     var now: Date
@@ -2162,7 +2178,6 @@ private struct TranslationTextRenderer: TextRenderer {
     var visibleHeight: CGFloat
 
     private static let bandSigma = 0.2
-    private static let sheenOpacity = 0.14
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var block = CGRect.null
@@ -2185,9 +2200,6 @@ private struct TranslationTextRenderer: TextRenderer {
             let eased = progress * progress * (3 - 2 * progress)
             return -0.45 + eased * 1.9
         }
-        if let bandCenter {
-            drawSheen(in: &context, block: block, bandCenter: bandCenter)
-        }
         var tintMatrix = ColorMatrix()
         tintMatrix.r1 = 0; tintMatrix.r2 = 0; tintMatrix.r3 = 0; tintMatrix.r5 = Float(tint.red)
         tintMatrix.g1 = 0; tintMatrix.g2 = 0; tintMatrix.g3 = 0; tintMatrix.g5 = Float(tint.green)
@@ -2207,7 +2219,7 @@ private struct TranslationTextRenderer: TextRenderer {
                     let rect = glyph.typographicBounds.rect
                     let offset = position(CGPoint(x: rect.midX, y: rect.midY)) - bandCenter
                     let strength = exp(-pow(offset / Self.bandSigma, 2))
-                    let scale = 1 + 0.1 * strength
+                    let scale = 1 + 0.18 * strength
                     glyphContext.translateBy(x: rect.midX, y: rect.midY)
                     glyphContext.scaleBy(x: scale, y: scale)
                     glyphContext.translateBy(x: -rect.midX, y: -rect.midY)
@@ -2221,34 +2233,6 @@ private struct TranslationTextRenderer: TextRenderer {
                 }
             }
         }
-    }
-
-    /// Fills the block with a soft accent glow centered on the band. The gradient axis
-    /// is chosen so its stripes match `position`, i.e. run parallel to the other diagonal.
-    private func drawSheen(in context: inout GraphicsContext, block: CGRect, bandCenter: Double) {
-        let w = Double(block.width)
-        let h = Double(block.height)
-        let k = 2 / (1 / (w * w) + 1 / (h * h))
-        let axis = CGVector(dx: k / w, dy: k / h)
-        let reach = Self.bandSigma * 2.2
-        func point(at value: Double) -> CGPoint {
-            CGPoint(x: block.minX + axis.dx * value, y: block.minY + axis.dy * value)
-        }
-        let color = Color(.sRGB, red: tint.red, green: tint.green, blue: tint.blue)
-        let stops = (0 ... 10).map { index -> Gradient.Stop in
-            let location = Double(index) / 10
-            let offset = (location * 2 - 1) * reach
-            let opacity = Self.sheenOpacity * exp(-pow(offset / Self.bandSigma, 2))
-            return Gradient.Stop(color: color.opacity(opacity), location: location)
-        }
-        context.fill(
-            Path(roundedRect: block, cornerRadius: 4, style: .continuous),
-            with: .linearGradient(
-                Gradient(stops: stops),
-                startPoint: point(at: bandCenter - reach),
-                endPoint: point(at: bandCenter + reach)
-            )
-        )
     }
 }
 
