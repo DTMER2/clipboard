@@ -1,4 +1,5 @@
 # Clipboard
+https://github.com/user-attachments/assets/57952332-eb9a-4388-bec7-c2762e827eec
 
 Clipboard is a clipboard history, file shelf and AirDrop utility for macOS 14 or later. Released under the MIT License.
 
