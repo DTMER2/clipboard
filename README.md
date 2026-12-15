@@ -1,4 +1,6 @@
-# MacClipboard
+# Clipboard
+
+Clipboard is a clipboard history, file shelf and AirDrop utility for macOS 14 or later. Released under the MIT License.
 
 macOS 14 以降向けのクリップボード履歴アプリのスキャフォールドです。以下を含みます。
 - macOS の外観に追従するクイックパネル UI（メニューバーアイコンなし）
@@ -126,3 +128,7 @@ scripts/run-dev-app
   - Widget: `com.example.macclipboard.widget`
   - XPC: `com.example.macclipboard.copyhelper`
 - 実機向けの署名 / Provisioning で使う場合は、Bundle ID と App Group をチーム管理の識別子に変更してください
+
+## ライセンス
+
+[MIT License](LICENSE)。同梱するサードパーティ製品のライセンスは `XcodeSupport/AppStore/ThirdPartyNotices.txt` を参照。
