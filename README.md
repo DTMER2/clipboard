@@ -132,8 +132,8 @@ scripts/run-dev-app
 
 ## 配布について
 
-- **公式の配布物**は、CoreMedica が Mac App Store で配布する「Clipboard」のみです。サポートとプライバシーポリシーは [サポート](https://clipboard.coremedica.jp/support/) / [プライバシーポリシー](https://clipboard.coremedica.jp/privacy/) を参照してください。
-- **ソースからのビルド**は自由ですが、無保証・自己責任です（ライセンスの免責のとおり）。個別のサポートは行いません。署名チーム・Bundle ID・App Group は各自のものに置き換えてください。ローカルビルドには、App Store 版にない機能（Accessibility を使う翻訳など）が含まれます。
+- **公式の配布物**は、CoreMedica が Mac App Store で配布する「Clipboard」のみとする予定です。現時点では、このリポジトリのソースコード以外に公式のバイナリ配布はありません。App Store での公開後に、ここへリンクを追加します。
+- **ソースからのビルド**は自由ですが、無保証・自己責任です（ライセンスの免責のとおり）。個別のサポートは行いません。署名チーム・Bundle ID・App Group は各自のものに置き換えてください。ローカルビルドには、配布予定の App Store 版にない機能（Accessibility を使う翻訳など）が含まれます。
 - **名称・ロゴ・素材**: MIT License の対象は**ソースコード**です。「Clipboard」の名称、アプリアイコンとロゴ（`icon.icon/`、`XcodeSupport/App/Assets.xcassets/` のアイコン）、スクリーンショット、チュートリアル動画、`website/` の素材は対象外で、権利は CoreMedica が留保します。
 - **フォーク・再配布**する場合は、公式版と区別できる別の名称・アイコン・Bundle ID を使い、公式版またはその提供元であるかのような表示をしないでください。MIT License の著作権表示とライセンス文は残してください。
 - **コントリビューション**は MIT License で提供されたものとみなし、App Store 版を含む公式版に取り込まれることがあります。
